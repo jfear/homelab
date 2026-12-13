@@ -1,0 +1,35 @@
+# DeepSeek V4.1 Flash cockpit server on Strix Halo (ROCm).
+# Encodes the manual `podman run` this used to be.
+#
+#   just sync ivy && just serve ivy ds4
+#   journalctl --user -u ds4 -f
+#
+# No [Install] section on purpose: models never auto-start. Only one model
+# should be loaded at a time; `just serve` stops the others first.
+[Unit]
+Description=DS4 cockpit inference server (Strix Halo / ROCm)
+After=network-online.target
+
+[Container]
+Image=docker.io/kyuz0/strix-halo-ds4-toolbox:rocm-10.0
+ContainerName=ds4-cockpit-server
+
+# GPU: /dev/kfd + /dev/dri, keep-groups for the render/video groups.
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+PodmanArgs=--group-add keep-groups --security-opt seccomp=unconfined --ipc=host --cap-add=SYS_PTRACE --security-opt label=disable --userns=keep-id
+
+# LAN-only publish. __LAN_IP__ is substituted by `just sync` from the
+# gitignored inventory, so the address stays out of the public repo.
+PublishPort=__LAN_IP__:8000:8000
+
+Environment=DS4_ENABLE_V41_DECODER_SWA_BOUNDED_REPLAY=1
+
+# Weights read-only; KV cache on the host, outside the repo.
+Volume=/var/mnt/models/ds4:/models:ro
+Volume=/var/home/core/.cache/ds4-kv:/var/cache/ds4-kv
+
+Exec=ds4-server -m /models/DeepSeek-V4.1-Flash-1017-Q2.gguf --ctx 262144 --host 0.0.0.0 --port 8000 --vision /models/DeepSeek-V4.1-Flash-1017-vision-BF16.gguf --kv-disk-dir /var/cache/ds4-kv --kv-disk-space-mb 8192 --mtp-model /models/DeepSeek-V4.1-Flash-1017-DSpark-MXFP4.gguf --dspark
+
+# Restart on crash, but a manual `just serve` stop stays stopped.
+Restart=on-failure

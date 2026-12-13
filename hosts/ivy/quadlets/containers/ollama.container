@@ -1,0 +1,22 @@
+# Ollama on ivy. Example of a second runtime; start it instead of ds4:
+#   just serve ivy ollama
+# No [Install]: it does not start on boot.
+[Unit]
+Description=Ollama (%i models on the models drive)
+After=network-online.target
+
+[Container]
+# TODO: pin the Strix Halo toolbox image you actually use, by digest.
+Image=docker.io/kyuz0/strix-halo-ollama-toolbox:rocm
+ContainerName=ollama
+
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+PodmanArgs=--group-add keep-groups --security-opt label=disable --userns=keep-id
+
+PublishPort=__LAN_IP__:11434:11434
+
+Environment=OLLAMA_HOST=0.0.0.0:11434
+Volume=/var/mnt/models/ollama:/root/.ollama
+
+Restart=on-failure
