@@ -1,0 +1,39 @@
+# Copy to secrets/inventory.toml and fill in the real values.
+# secrets/ is gitignored: addresses, MACs and disk serials never go public.
+#
+# Read by `just build` / `just sync` / `just ip` / `just mac` through
+# minijinja-cli, and by the *.j2 templates in hosts/.
+
+[defaults]
+# Public keys only, so they are safe to commit; keeping them here means every
+# host template renders authorized keys from one source.
+ssh_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... replace-me",
+]
+
+[hosts.laptop]
+ip = "laptop.example.lan"
+
+[hosts.ivy]
+ip = "ivy.example.lan"
+# Model directories created by Ignition under /var/mnt/models.
+model_dirs = ["ollama", "ds4", "gufo", "loom"]
+
+[hosts.ivy.disks]
+# Weights disk. Rendered with wipe_table: false — never the install target.
+models = "/dev/disk/by-id/nvme-<models-disk-model>_<models-disk-serial>_1"
+# System disk, rendered as INSTALL_DEV.
+system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
+
+[hosts.toot]
+ip = "toot.example.lan"
+
+[hosts.toot.disks]
+system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
+# ESP partition number on the system disk, used by `just reprovision`.
+esp_part = 2
+
+[hosts.dataripper]
+ip = "dataripper.example.lan"
+# Wake-on-LAN MAC; dataripper is the only host that is not always on.
+wol_mac = "aa:bb:cc:dd:ee:ff"

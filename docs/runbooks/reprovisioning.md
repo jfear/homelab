@@ -20,8 +20,8 @@ monitor/keyboard.
 
 ## Implemented: `just serve-ignition <host> [port]`
 
-In `just/coreos.just`. Default port 8000, bound to `HOST_LAPTOP_IP` from
-`inventory/hosts.sh` (never `0.0.0.0`). Ctrl-C stops it.
+In `just/coreos.just`. Default port 8000, bound to `hosts.laptop.ip` from
+`secrets/inventory.toml` (never `0.0.0.0`). Ctrl-C stops it.
 
 What it stages (all under gitignored `artifacts/`):
 
@@ -29,7 +29,7 @@ What it stages (all under gitignored `artifacts/`):
   Downloaded once with `coreos-installer download -f pxe` (signature-checked;
   ~930 MiB). Delete this directory to refresh to a newer stable.
 - `artifacts/serve/<host>/` — `<host>.ign`, symlinks to the kernel/rootfs and
-  generic initramfs, plus (when `install.env` exists) a customized
+  generic initramfs, plus (when `install.env` has been rendered) a customized
   `initramfs.img` and `<host>.ipxe`.
 - `artifacts/serve/<host>/<host>.ipxe` — generated boot script:
 
@@ -49,8 +49,9 @@ What it stages (all under gitignored `artifacts/`):
   network already came from PXE). The `ignition.firstboot
   ignition.platform.id=metal` args are **required** for a customized initrd.
 
-Per-host install target: `hosts/<host>/install.env`, gitignored (disk serials
-never go in git). Committed files show a placeholder instead:
+Per-host install target: `hosts/<host>/install.env.j2` is committed and rendered
+to `hosts/<host>/install.env` by `just build <host>`; the rendered file is
+gitignored. It carries `INSTALL_DEV` (and `INSTALL_ESP` for toot):
 
 ```sh
 INSTALL_DEV=/dev/disk/by-id/nvme-...
@@ -106,7 +107,7 @@ fetched over HTTP.
   BootNext is consumed on the next boot, so a failed iPXE chain falls back to
   FCOS. After the install, SSH host keys change.
 - Preconditions: `just serve-ignition <host>` running, LAN firewall rule open,
-  `hosts/<host>/install.env` with `INSTALL_DEV` (+ `INSTALL_ESP`).
+  `hosts/<host>/install.env` rendered (it has `INSTALL_DEV`, plus `INSTALL_ESP`).
 
 **Verified on toot (2026-12-12).** The server log shows the iPXE chain:
 `GET /toot.ipxe` (200) -> `/fedora-coreos-45.20261118.3.1-live-kernel.x86_64`
@@ -156,12 +157,13 @@ iPXE is preferred; live ISO/USB is the fallback.
 Reprovisioning needs the **system disk** device id per host, and must never wipe
 the weights disk.
 
-- `hosts/ivy/ivy.bu` references
+- `hosts/ivy/ivy.bu.j2` renders
   `/dev/disk/by-id/nvme-<models-disk-model>_<models-disk-serial>_1` as the **models**
   disk (`wipe_table: false`, p1 `models`, XFS at `/var/mnt/models`,
   `wipe_filesystem: false`). That is *not* the install target.
-- ivy install target is recorded in `hosts/ivy/install.env`:
-  `INSTALL_DEV=/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1`.
+- ivy install target is `hosts.ivy.disks.system` in `secrets/inventory.toml`,
+  rendered as `INSTALL_DEV`:
+  `/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1`.
   The by-id resolves to `/dev/nvme0n1`. `/boot` is `nvme0n1p3` **ext4**; the
   ESP is `nvme0n1p2` (`EFI System`) but is **not mounted** in normal operation.
   Mount it temporarily to copy the binary:
@@ -171,7 +173,8 @@ the weights disk.
   `efibootmgr -c -d /dev/nvme0n1 -p 2`.
 - `hosts/toot/toot.bu` has no storage config at all; install device unknown.
 - `hosts/dataripper/` OS is TBD (not CoreOS yet?), no `.bu`.
-- Plan: `hosts/<host>/install.env` with `INSTALL_DEV=/dev/disk/by-id/...`.
+- Plan: `hosts.<host>.disks.system` in `secrets/inventory.toml`, rendered by
+  `just build <host>` into `hosts/<host>/install.env`.
 - Install must target the system disk only. `pxe customize --dest-device` passes
   the device straight to `coreos-installer install`; it does not touch other
   disks (Ignition only handles what its config says). Verify on first run.
@@ -274,9 +277,10 @@ device + Ignition are baked per host, so the iPXE script only needs kernel args
 
 ## Next steps
 
-1. toot: done. `hosts/toot/install.env` has `INSTALL_DEV` +
+1. toot: done. `hosts/toot/install.env.j2` renders `INSTALL_DEV` +
    `INSTALL_ESP=/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1-part2`
-   (256G NVMe, `/boot` on p3 ext4, ESP p2 127M).
+   from `hosts.toot.disks.system` + `esp_part` (256G NVMe, `/boot` on p3 ext4,
+   ESP p2 127M).
 2. ivy: capture `INSTALL_ESP` (`/dev/disk/by-id/...-part2`, p2), build
    `just ipxe-efi ivy`, then `just reprovision ivy` (same recipe; Secure Boot
    state on ivy still needs checking — unsigned iPXE needs SB off or MOK

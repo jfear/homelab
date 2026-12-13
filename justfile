@@ -1,5 +1,6 @@
 # Homelab entry point. Real recipes live in just/.
 # Run `just --list` for everything.
+import 'just/inventory.just'
 import 'just/coreos.just'
 import 'just/services.just'
 import 'just/models.just'

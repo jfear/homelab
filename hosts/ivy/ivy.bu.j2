@@ -1,0 +1,64 @@
+# Rendered by `just build ivy` into hosts/ivy/ivy.bu (gitignored artifact).
+# Private values come from secrets/inventory.toml. The Hugging Face token comes
+# from secrets/hf.env through `pass-cli run`, exposed here as ENV.HF_TOKEN.
+variant: fcos
+version: 1.5.0
+{% set h = hosts[host] %}
+passwd:
+  users:
+    - name: core
+      ssh_authorized_keys:
+{% for key in defaults.ssh_keys %}
+        - {{ key | tojson }}
+{% endfor %}
+storage:
+  disks:
+    # Weights disk. wipe_table: false — it is never the install target.
+    - device: {{ h.disks.models | tojson }}
+      wipe_table: false
+      partitions:
+        - number: 1
+          label: models
+  filesystems:
+    - device: /dev/disk/by-partlabel/models
+      path: /var/mnt/models
+      format: xfs
+      label: models
+      wipe_filesystem: false
+      with_mount_unit: true
+  directories:
+{% for d in h.model_dirs %}
+    - path: /var/mnt/models/{{ d }}
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+{% endfor %}
+    # Hugging Face token directory, private to core.
+    - path: /var/home/core/.config/hf
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0700
+  files:
+    - path: /etc/hostname
+      mode: 0644
+      contents:
+        inline: {{ host | tojson }}
+    # Baked in at render time. Ignition runs at first boot only, so rotating
+    # the token means re-rendering and reprovisioning this host.
+    - path: /var/home/core/.config/hf/token
+      mode: 0400
+      user:
+        name: core
+      group:
+        name: core
+      contents:
+        inline: {{ ENV.HF_TOKEN | trim | tojson }}
+kernel_arguments:
+  should_exist:
+    - modprobe.blacklist=btusb
+    - ttm.pages_limit=46137344
+    - amd_iommu=off

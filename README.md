@@ -14,9 +14,11 @@ directory; units shared between hosts live in `shared/`.
 
 ```
 .
+├── minijinja.toml      # render config: strict, trim-blocks, no autoescape
 ├── justfile            # entry point; recipes live in just/
-├── just/               # coreos (butane→ignition), services, models, power
-├── inventory/         # hosts.sh (gitignored) + hosts.sh.example
+├── just/               # inventory, coreos (butane→ignition), services, models, power
+├── inventory/          # *.example files + query/ templates (committed)
+├── secrets/            # inventory.toml + hf.env — real values (gitignored)
 ├── shared/quadlets/   # units used by more than one host
 ├── hosts/
 │   ├── ivy/           # AI inference: one quadlet per model, switched on demand
@@ -28,11 +30,14 @@ directory; units shared between hosts live in `shared/`.
 
 Each host directory contains exactly what ships to it:
 
-- `<host>.bu` — Butane source. `just build <host>` produces `<host>.ign`
-  (gitignored; never commit built Ignition).
-- `quadlets/` — Podman Quadlet units, rsynced to
-  `~/.config/containers/systemd` with `just sync <host>`. This is the fast,
-  iterative channel: no reimage, no reboot.
+- `<host>.bu.j2` — Butane template. `just build <host>` renders it to
+  `<host>.bu`, then produces `<host>.ign`; both are gitignored artifacts.
+- `install.env.j2` — install target template, rendered to `install.env` by the
+  same command (when present).
+- `quadlets/` — Podman Quadlet templates (`*.container.j2`). `just sync <host>`
+  renders them into `artifacts/render/<host>/` and rsyncs that tree to
+  `~/.config/containers/systemd`. This is the fast, iterative channel: no
+  reimage, no reboot.
 
 Two delivery channels, on purpose:
 
@@ -45,31 +50,45 @@ Two delivery channels, on purpose:
 ## Quickstart
 
 Requires on the laptop: `just`, `podman` (build/validate/fetch run Butane, the
-Ignition validator, and the HF CLI as containers), `rsync`, `ssh`, and
-`wakeonlan` (for dataripper).
+Ignition validator, and the HF CLI as containers), `rsync`, `ssh`, `wakeonlan`
+(for dataripper), `minijinja-cli` (renders the `*.j2` templates), and
+`pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
 
 ```sh
-cp inventory/hosts.sh.example inventory/hosts.sh   # fill in real addresses/MACs
-just build ivy                                     # hosts/ivy/ivy.bu -> hosts/ivy/ivy.ign
+# once: renderer + vault access
+curl -sSfL https://github.com/mitsuhiko/minijinja/releases/latest/download/minijinja-cli-installer.sh | sh
+pass-cli login --pat "$PROTON_PASS_PERSONAL_ACCESS_TOKEN"
+
+# once: private values (addresses, MACs, disk ids; Proton Pass reference)
+cp inventory/inventory.toml.example secrets/inventory.toml
+cp inventory/hf.env.example secrets/hf.env
+
+just build ivy                                     # ivy.bu.j2 -> ivy.bu -> ivy.ign
 just validate ivy
-just sync ivy                                      # push quadlets
+just sync ivy                                      # render + push quadlets
 just serve ivy ds4                                 # load DeepSeek, unload others
 ```
+
+`just ip <host>` and `just mac <host>` print a single inventory value, so the
+recipes never parse TOML themselves.
 
 ## Public repo rules
 
 This repo is public. Never commit:
 
 - Real IP addresses, internal DNS names, or Wake-on-LAN MACs — they belong in
-  `inventory/hosts.sh` (gitignored). Quadlets use the `__LAN_IP__` placeholder,
-  which `just sync` fills in from the inventory at deploy time.
+  `secrets/inventory.toml` (gitignored). Committed quadlet templates bind to
+  `{{ hosts[host].ip }}`; `just sync` renders the real address into the
+  deployed unit, so it never reaches git and nothing is substituted on the
+  host after rsync.
 - Disk serials and `/dev/disk/by-id/` device paths — they identify specific
-  hardware. Committed files use placeholders such as
-  `INSTALL_DEV=/dev/disk/by-id/<disk-serial>` or `__DISK_SERIAL__`, and the real
-  values live in the gitignored inventory.
-- API keys / HF tokens — keep them on the host (`~/.config/hf/token` on ivy) or
-  in `secrets/` (gitignored).
-- Built `.ign` files.
+  hardware. Committed templates contain no device paths; the real values live
+  in `secrets/inventory.toml` and are rendered at build time.
+- API keys / HF tokens — ivy's Hugging Face token lives in Proton Pass and is
+  referenced by `secrets/hf.env` (a `pass://` URI, not the token). `just build
+  ivy` bakes it into the Ignition config, which writes it to
+  `~/.config/hf/token` on ivy at first boot.
+- Built `.ign`, `.bu`, `install.env`, and rendered quadlets — all artifacts.
 
 Fine to commit: public SSH keys, hardware model names, hostnames, kernel args,
 and the model names/flags — these make the repo reproducible.

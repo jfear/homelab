@@ -1,0 +1,18 @@
+# Render config for minijinja-cli (https://github.com/mitsuhiko/minijinja).
+# Every render passes this explicitly:
+#   minijinja-cli --config-file minijinja.toml ...
+#
+# Templates are *.j2 next to what they produce; the rendered file is an
+# artifact and is gitignored. Values come from secrets/inventory.toml (and,
+# for ivy, HF_TOKEN from secrets/hf.env via `pass-cli run`).
+
+# A missing value is an error. Never render an empty string into Ignition.
+strict = true
+
+# No blank lines left behind by {% if %} / {% for %} tags.
+trim-blocks = true
+
+# .bu / .env / .container are not HTML or YAML, so no auto escaping. Values
+# that need quoting inside a rendered file use the tojson filter explicitly,
+# e.g. `inline: {{ host | tojson }}`.
+autoescape = "none"

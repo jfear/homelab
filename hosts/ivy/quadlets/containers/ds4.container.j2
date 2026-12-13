@@ -1,3 +1,6 @@
+# Rendered by `just sync ivy` into artifacts/render/ivy/quadlets/ (gitignored),
+# then rsynced to ~/.config/containers/systemd/ on the host.
+#
 # DeepSeek V4.1 Flash cockpit server on Strix Halo (ROCm).
 # Encodes the manual `podman run` this used to be.
 #
@@ -19,9 +22,9 @@ AddDevice=/dev/kfd
 AddDevice=/dev/dri
 PodmanArgs=--group-add keep-groups --security-opt seccomp=unconfined --ipc=host --cap-add=SYS_PTRACE --security-opt label=disable --userns=keep-id
 
-# LAN-only publish. __LAN_IP__ is substituted by `just sync` from the
-# gitignored inventory, so the address stays out of the public repo.
-PublishPort=__LAN_IP__:8000:8000
+# LAN-only publish. The address is rendered from secrets/inventory.toml by
+# `just sync`, so it stays out of the public repo.
+PublishPort={{ hosts[host].ip }}:8000:8000
 
 Environment=DS4_ENABLE_V41_DECODER_SWA_BOUNDED_REPLAY=1
 

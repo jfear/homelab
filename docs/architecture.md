@@ -11,12 +11,14 @@
 
 ## Two delivery channels
 
-1. **Ignition (Butane)** — immutable boot-time facts. `hosts/<host>/<host>.bu` is
-   the source; `just build` produces `<host>.ign` (gitignored). Ignition is
+1. **Ignition (Butane)** — immutable boot-time facts. `hosts/<host>/<host>.bu.j2`
+   is the source; `just build` renders it to `<host>.bu`, then produces
+   `<host>.ign` (both gitignored). Ignition is
    first-boot provisioning: the config is applied when the host is installed or
    reprovisioned, not to a running host (see `docs/runbooks/reprovisioning.md`).
    Use it for users, keys, kernel args, filesystems, hostname, baked-in units.
-2. **Quadlets** — services. `hosts/<host>/quadlets/` is rsynced to
+2. **Quadlets** — services. `hosts/<host>/quadlets/` (`*.container.j2`) is
+   rendered into `artifacts/render/<host>/`, rsynced to
    `~/.config/containers/systemd/` and `systemctl --user daemon-reload`-ed.
    Fast iteration, no reboot. `--delete` makes that remote directory
    repo-managed.
@@ -37,20 +39,24 @@
 
 | Value | Where it lives |
 |---|---|
-| IPs / DNS names | `inventory/hosts.sh` (gitignored) |
-| Wake-on-LAN MAC | `inventory/hosts.sh` (gitignored) |
-| Disk serials / `/dev/disk/by-id` paths | `inventory/hosts.sh` (gitignored) |
-| HF token | `~/.config/hf/token` on ivy |
-| Other secrets | `secrets/` (gitignored) |
+| Value | Where it lives | Rendered by |
+|---|---|---|
+| IPs / DNS names | `secrets/inventory.toml` (gitignored) | `just build` (`.bu`), `just sync` (quadlets), `just ip` |
+| Wake-on-LAN MAC | `secrets/inventory.toml` (gitignored) | `just mac` (`power.just`) |
+| Disk serials / `/dev/disk/by-id` paths | `secrets/inventory.toml` (gitignored) | `just build` (`.bu`, `install.env`) |
+| HF token | Proton Pass item, referenced by `secrets/hf.env` | `just build ivy` → Ignition file on ivy |
+| Other secrets | `secrets/` (gitignored) | — |
 
-Committed quadlets use the `__LAN_IP__` placeholder for LAN binds; `just sync`
-substitutes the real address on the host at deploy time. Committed `.bu` files
-contain no secrets (public SSH keys are fine).
+Committed files carry no addresses, MACs, disk paths or tokens: `hosts/*/*.bu.j2`,
+`install.env.j2` and `quadlets/**/*.container.j2` are templates, and the
+rendered `.bu` / `install.env` / quadlets are gitignored artifacts. Rendering
+runs `minijinja-cli` with `--strict`, so a missing value fails the build instead
+of producing an empty string. Nothing is substituted on the host after `rsync`.
 
 ## Adding a host
 
 1. `mkdir hosts/<host>` with a README describing hardware/OS/role.
-2. If CoreOS: `<host>.bu` + `quadlets/`; else just `quadlets/`.
-3. Add `HOST_<NAME>_IP` (and `_WOL_MAC` if not always-on) to
-   `inventory/hosts.sh.example`.
+2. If CoreOS: `<host>.bu.j2` + `quadlets/`; else just `quadlets/`.
+3. Add the host's `ip` (plus `wol_mac` / `disks` where relevant) to
+   `inventory/inventory.toml.example` and `secrets/inventory.toml`.
 4. `just build/validate/sync` as applicable.

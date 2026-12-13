@@ -1,4 +1,6 @@
 *.ign
+*.bu
+hosts/*/install.env
 artifacts/
 inventory/hosts.sh
 secrets/

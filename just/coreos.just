@@ -1,7 +1,10 @@
 # Butane -> Ignition for CoreOS hosts.
 # Built .ign files are gitignored: they are artifacts, not source.
 
-# Build <host>/<host>.ign from <host>/<host>.bu
+# Render <host>/<host>.bu.j2 (+ install.env.j2) and build <host>.ign from it.
+# .bu, install.env and .ign are generated artifacts, gitignored.
+# Hosts whose template references ENV.HF_TOKEN render through Proton Pass, so
+# the token reaches minijinja as HF_TOKEN and nothing else does.
 # Uses a local butane binary when present, else the butane container.
 [private]
 build host:
@@ -9,6 +12,38 @@ build host:
     set -euo pipefail
     bu="hosts/{{host}}/{{host}}.bu"
     ign="hosts/{{host}}/{{host}}.ign"
+    tpl="$bu.j2"
+    [ -f secrets/inventory.toml ] || {
+        echo "missing secrets/inventory.toml"
+        echo "  cp inventory/inventory.toml.example secrets/inventory.toml   # then fill it in"
+        exit 1
+    }
+
+    # Only hosts that reference the token go through the vault. pass-cli run
+    # scrubs the PAT from the child env, and masks secrets on stdout — which is
+    # why every render writes with --output instead of a shell redirect.
+    render=()
+    env_flag=()
+    if grep -q 'ENV\.HF_TOKEN' "$tpl"; then
+        render=(pass-cli run --env-file secrets/hf.env --)
+        env_flag=(--env)
+        "${render[@]}" true || {
+            echo "pass-cli could not resolve secrets/hf.env." >&2
+            echo '  broken session?  pass-cli logout --force && pass-cli login --pat "$PROTON_PASS_PERSONAL_ACCESS_TOKEN"' >&2
+            echo "  wrong reference? check secrets/hf.env (pass://vault/item/field)" >&2
+            exit 1
+        }
+    fi
+
+    "${render[@]}" minijinja-cli --config-file minijinja.toml "${env_flag[@]}" \
+        --define host="{{host}}" --output "$bu" "$tpl" secrets/inventory.toml
+
+    env_file="hosts/{{host}}/install.env"
+    if [ -f "$env_file.j2" ]; then
+        "${render[@]}" minijinja-cli --config-file minijinja.toml "${env_flag[@]}" \
+            --define host="{{host}}" --output "$env_file" "$env_file.j2" secrets/inventory.toml
+    fi
+
     if command -v butane >/dev/null; then
         butane --output "$ign" "$bu"
     else
@@ -44,9 +79,8 @@ serve-ignition host port="8000":
     #!/usr/bin/env bash
     set -euo pipefail
 
-    source inventory/hosts.sh
-    ip=$(host_ip laptop)
-    [ -n "$ip" ] || { echo "set HOST_LAPTOP_IP in inventory/hosts.sh"; exit 1; }
+    ip=$(just ip laptop)
+    [ -n "$ip" ] || { echo "set hosts.laptop.ip in secrets/inventory.toml"; exit 1; }
     port="{{port}}"
 
     # coreos-installer: local binary if present, else the release container.
@@ -107,7 +141,8 @@ serve-ignition host port="8000":
         } > "$serve/{{host}}.ipxe"
     else
         echo "warning: hosts/{{host}}/install.env missing; no unattended iPXE script generated."
-        echo "         add INSTALL_DEV=/dev/disk/by-id/... to serve an auto-install initramfs."
+        echo "         add hosts.{{host}}.disks.system to secrets/inventory.toml and an"
+        echo "         install.env.j2 template to serve an auto-install initramfs."
     fi
 
     echo
@@ -137,9 +172,8 @@ ipxe-efi host:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    source inventory/hosts.sh
-    laptop=$(host_ip laptop)
-    [ -n "$laptop" ] || { echo "set HOST_LAPTOP_IP in inventory/hosts.sh"; exit 1; }
+    laptop=$(just ip laptop)
+    [ -n "$laptop" ] || { echo "set hosts.laptop.ip in secrets/inventory.toml"; exit 1; }
 
     dir="artifacts/ipxe"
     mkdir -p "$dir"
@@ -181,14 +215,13 @@ reprovision host:
     #!/usr/bin/env bash
     set -euo pipefail
 
-    source inventory/hosts.sh
-    ip=$(host_ip "{{host}}")
-    laptop=$(host_ip laptop)
-    [ -n "$ip" ] || { echo "set the {{host}} IP in inventory/hosts.sh"; exit 1; }
-    [ -n "$laptop" ] || { echo "set HOST_LAPTOP_IP in inventory/hosts.sh"; exit 1; }
+    ip=$(just ip "{{host}}")
+    laptop=$(just ip laptop)
+    [ -n "$ip" ] || { echo "set hosts.{{host}}.ip in secrets/inventory.toml"; exit 1; }
+    [ -n "$laptop" ] || { echo "set hosts.laptop.ip in secrets/inventory.toml"; exit 1; }
 
     env="hosts/{{host}}/install.env"
-    [ -f "$env" ] || { echo "missing $env (INSTALL_DEV + INSTALL_ESP)"; exit 1; }
+    [ -f "$env" ] || { echo "missing $env — run 'just build {{host}}' to render it from install.env.j2"; exit 1; }
     # shellcheck disable=SC1090
     source "$env"
     : "${INSTALL_DEV:?INSTALL_DEV unset in $env}"

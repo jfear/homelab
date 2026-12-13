@@ -6,11 +6,12 @@ through Ignition where possible and quadlets for services.
 ## Current state
 
 Installed and up (2026-12): `fedora-coreos:stable` 45.20261118.3.1, kernel
-7.2.11-300.fc45.x86_64, NIC `enp0s31f6`, MAC `<toot-mac>` and IP `<toot-ip>`
-(from `inventory/hosts.sh`, gitignored). Secure Boot is **disabled** in
-firmware setup. Nothing else deployed yet; `toot.bu` is still a stub.
+7.2.11-300.fc45.x86_64, NIC `enp0s31f6`, MAC and IP from `secrets/inventory.toml`
+(gitignored). Secure Boot is **disabled** in firmware setup. Nothing else
+deployed yet; `toot.bu.j2` is still a stub.
 
-`install.env` pins the install target and ESP:
+`install.env.j2` pins the install target and ESP; `just build toot` renders it
+to `install.env` (gitignored):
 
 ```sh
 INSTALL_DEV=/dev/disk/by-id/nvme-<disk-model>_<disk-serial>_1

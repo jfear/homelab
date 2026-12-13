@@ -11,8 +11,7 @@
 fetch repo dir file="":
     #!/usr/bin/env bash
     set -euo pipefail
-    source inventory/hosts.sh
-    ip=$(host_ip ivy)
+    ip=$(just ip ivy)
     ssh "core@${ip}" "bash -s -- '{{repo}}' '{{dir}}' '{{file}}'" <<'REMOTE'
     set -euo pipefail
     repo="$1"; dir="$2"; file="$3"

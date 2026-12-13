@@ -20,13 +20,14 @@ huggingface-cli download <org/repo> --local-dir /var/mnt/models/<dir>
 
 ## 2. Create the quadlet
 
-Copy `hosts/ivy/quadlets/containers/ds4.container` to `<dir>.container` and change:
+Copy `hosts/ivy/quadlets/containers/ds4.container.j2` to `<dir>.container.j2` and change:
 
 - `Image=` → the Strix Halo toolbox image for this runtime (pin by digest if
   possible).
 - `Volume=/var/mnt/models/<dir>:/models:ro` and the KV cache path.
 - `Exec=` → the server command for this model.
-- `PublishPort=__LAN_IP__:<port>:<port>` (keep the placeholder!).
+- `PublishPort={{ hosts[host].ip }}:<port>:<port>` — keep the template form;
+  `just sync` renders the real address.
 - Leave out `[Install]`: the model must not auto-start.
 
 ## 3. Deploy and serve

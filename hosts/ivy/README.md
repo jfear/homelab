@@ -8,9 +8,9 @@ Framework Strix Halo, Fedora CoreOS. Only job: serve AI models. Always on, but
 - 2TB NVMe dedicated to weights: partition `models`, XFS, mounted at
   `/var/mnt/models` (`with_mount_unit: true`, so systemd mounts it at boot).
 - Install target: system disk
-  `nvme-<disk-model>_<disk-serial>_1`, recorded in `install.env` (real value
-  from `inventory/hosts.sh`, gitignored). Never point `INSTALL_DEV` at the
-  models disk.
+  `nvme-<disk-model>_<disk-serial>_1`, rendered into `install.env` by
+  `just build ivy` from `hosts.ivy.disks.system` in `secrets/inventory.toml`
+  (gitignored). Never point `INSTALL_DEV` at the models disk.
 - Boot layout: `/boot` is ext4 on `nvme0n1p3`; the ESP is `nvme0n1p2`
   (`EFI System`, normally unmounted). Mount p2 to copy iPXE; entries use p2.
 - Model dirs are created by Ignition: `ollama/ ds4/ gufo/ loom/`.
@@ -25,9 +25,12 @@ Today this was manual: SSH in, `podman run` a Strix Halo toolbox image, pass
 commands:
 
 ```
-hosts/ivy/quadlets/containers/ds4.container     # DeepSeek V4.1 Flash cockpit server
-hosts/ivy/quadlets/containers/ollama.container  # Ollama (example)
+hosts/ivy/quadlets/containers/ds4.container.j2     # DeepSeek V4.1 Flash cockpit server
+hosts/ivy/quadlets/containers/ollama.container.j2  # Ollama (example)
 ```
+
+These are templates: `just sync ivy` renders them into
+`artifacts/render/ivy/quadlets/` and rsyncs that tree.
 
 Each model unit is a normal systemd unit with **no `[Install]` section**, so
 nothing auto-starts at boot. Pick a model explicitly:
@@ -46,8 +49,13 @@ weights, then `just sync ivy`. See `docs/runbooks/add-model.md`.
 
 - Weights are **read-only** in containers (`:ro`); KV cache goes to a host
   path (`/var/home/core/.cache/<model>-kv`), never into the repo.
-- The LAN bind address is the `__LAN_IP__` placeholder in committed quadlets;
-  `just sync` substitutes the real address from `inventory/hosts.sh`.
+- The LAN bind address is rendered from `secrets/inventory.toml`
+  (`hosts.ivy.ip`) by `just sync`; nothing is substituted on the host after
+  rsync.
+- `hosts/ivy/ivy.bu.j2` also writes the Hugging Face token to
+  `~/.config/hf/token` (mode `0400`, owner `core`). It comes from Proton Pass via
+  `secrets/hf.env`; Ignition is first-boot only, so rotating it needs a
+  reprovision.
 - After a reboot no model is loaded: run `just serve ivy <model>` (or add a
   default via a systemd target later if that becomes annoying).
 - `hf` downloads go to `/var/mnt/models/<dir>/` via `just fetch`.

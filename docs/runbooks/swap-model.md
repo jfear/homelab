@@ -22,5 +22,5 @@ Notes:
   slow to die, `ssh … 'systemctl --user stop ds4.service'` and check
   `podman ps`.
 - After rebooting ivy nothing is loaded. Run `just serve ivy <model>`.
-- The serving endpoint binds to the LAN address substituted by `just sync`
-  (`__LAN_IP__` → `HOST_IVY_IP`), e.g. `http://<ivy-ip>:8000`.
+- The serving endpoint binds to the LAN address rendered by `just sync` from
+  `secrets/inventory.toml` (`hosts.ivy.ip`), e.g. `http://<ivy-ip>:8000`.
