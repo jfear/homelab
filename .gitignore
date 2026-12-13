@@ -1,1 +1,6 @@
 *.ign
+artifacts/
+inventory/hosts.sh
+secrets/
+*.retry
+.DS_Store
