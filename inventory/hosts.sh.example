@@ -1,0 +1,14 @@
+# Copy to inventory/hosts.sh and fill in your real values.
+# hosts.sh is gitignored: addresses and MACs never go public.
+#
+# Helpers used by the just recipes:
+host_ip()  { local v="HOST_${1^^}_IP"; echo "${!v:-}"; }
+host_mac() { local v="HOST_${1^^}_WOL_MAC"; echo "${!v:-}"; }
+
+export HOST_IVY_IP=ivy.example.lan
+export HOST_TOOT_IP=toot.example.lan
+export HOST_LAPTOP_IP=laptop.example.lan
+
+# dataripper is not always on: needs an IP and a Wake-on-LAN MAC
+export HOST_DATARIPPER_IP=dataripper.example.lan
+export HOST_DATARIPPER_WOL_MAC=aa:bb:cc:dd:ee:ff
