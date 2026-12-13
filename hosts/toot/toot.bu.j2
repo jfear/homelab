@@ -16,3 +16,26 @@ storage:
       mode: 0644
       contents:
         inline: {{ host | tojson }}
+    # System quadlet, baked in at provisioning time (not `just sync`-ed).
+    # Podman's systemd generator turns this into uptime-kuma.service at boot,
+    # so it starts without a user session and without lingering.
+    # First visit to :3001 sets the admin password — do it from the LAN.
+    - path: /etc/containers/systemd/uptime-kuma.container
+      mode: 0644
+      contents:
+        inline: |
+          [Unit]
+          Description=Uptime Kuma (homelab availability dashboard)
+          Documentation=https://github.com/louislam/uptime-kuma
+
+          [Container]
+          Image=docker.io/louislam/uptime-kuma:2@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
+          ContainerName=uptime-kuma
+          PublishPort={{ hosts[host].ip }}:3001:3001
+          Volume=uptime-kuma-data:/app/data
+
+          [Service]
+          Restart=always
+
+          [Install]
+          WantedBy=multi-user.target

@@ -16,12 +16,21 @@
    `<host>.ign` (both gitignored). Ignition is
    first-boot provisioning: the config is applied when the host is installed or
    reprovisioned, not to a running host (see `docs/runbooks/reprovisioning.md`).
-   Use it for users, keys, kernel args, filesystems, hostname, baked-in units.
+   Use it for users, keys, kernel args, filesystems, hostname, baked-in units
+   and always-on quadlets (see below).
 2. **Quadlets** — services. `hosts/<host>/quadlets/` (`*.container.j2`) is
    rendered into `artifacts/render/<host>/`, rsynced to
    `~/.config/containers/systemd/` and `systemctl --user daemon-reload`-ed.
    Fast iteration, no reboot. `--delete` makes that remote directory
    repo-managed.
+
+A quadlet can also be **baked into Ignition** (`storage.files` at
+`/etc/containers/systemd/<name>.container`) when it must start without a login
+session. Podman's systemd generator picks it up at boot. Use rootful +
+`[Install] WantedBy=multi-user.target` for that; rootless baked units live in
+`/etc/containers/systemd/users/` and only run while the user session (or
+lingering) is active. The tradeoff: no live updates, change = reprovision.
+Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 
 ## AI model lifecycle (ivy)
 
