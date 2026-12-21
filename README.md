@@ -17,6 +17,7 @@ directory; units shared between hosts live in `shared/`.
 ├── minijinja.toml      # render config: strict, trim-blocks, no autoescape
 ├── justfile            # entry point; recipes live in just/
 ├── just/               # inventory, coreos (butane→ignition, first-install, kexec reprovision), services, models, power
+├── scripts/            # ivy model-registry helper (alias/unit resolution, pi models.json render)
 ├── inventory/          # *.example files + query/ templates (committed)
 ├── secrets/            # inventory.toml + hf.env — real values (gitignored)
 ├── shared/
@@ -104,7 +105,10 @@ just build ivy                                     # ivy.bu.j2 -> ivy.bu -> ivy.
 just validate ivy
 just build-general                                 # general Ignition for first install
 just sync ivy                                      # render + push quadlets
-just serve ivy ds4                                 # load DeepSeek, unload others
+just serve ivy deepseek-v41                        # solo Gufo DeepSeek Q2
+just serve ivy qwen38-flash qwen4                  # allowed pair (implementation + review)
+just serve ivy ds4                                 # legacy DS4 single unit
+just models-json ivy                              # refresh pi models.json from active units
 ```
 
 `just ip <host>`, `just mac <host>`, and `just disk <host> system|models` print

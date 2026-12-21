@@ -1,0 +1,48 @@
+# Gufo Inkling 2 Mini UD-Q4_K_XL + DFlash2 + BF16 vision
+# Can run solo or paired (budget: ~36 GiB model + 8 GiB RAM cache).
+# Official default `gufo model install inkling-2-mini` provides weights,
+# DFlash2 drafter and mmproj. Gufo 0.44 refuses the old DSpark drafter.
+# No [Install]: `just serve ivy inkling ...` starts it explicitly.
+[Unit]
+Description=Gufo Inkling 2 Mini inference server
+Documentation=https://gufo.blog/docs/0.44.0/models/inkling-2-mini
+After=network-online.target local-fs.target var-mnt-models.mount
+Wants=network-online.target
+StartLimitIntervalSec=7200
+StartLimitBurst=3
+
+[Container]
+Image=ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:c8700c98daa1d75c2b3a719f08ef2a56f827a84e43d633d6c8288b3e6d9ea7d1
+ContainerName=gufo-inkling
+
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+Network=pasta:--ipv4-only
+UserNS=keep-id:uid=1000,gid=1000
+Ulimit=memlock=-1
+
+PublishPort={{ hosts[host].ip }}:18083:18083
+
+Environment=XDG_CACHE_HOME=/var/cache
+Environment=GUFO_MODELS_DIR=/models
+Volume=/var/mnt/models/gufo:/models:ro,z
+Volume=/var/home/core/.local/state/gufo:/var/cache/gufo:rw,z
+
+Exec=gufo serve llm --model inkling-2-mini --host 0.0.0.0 --port 18083 --served-model-name Inkling-2-Mini --context 1048576 --sessions 1 --max-tokens -1 --max-request-bytes 268435456 --speculative dflash2 --dflash-model /models/inkling-2-mini/Inkling-2-Mini-DFlash2-Q4_K_M.gguf --mmproj /models/inkling-2-mini/mmproj-BF16.gguf --think on --reasoning-effort high --max-pending-per-client 4 --cache-ram-bytes 8589934592 --cache-disk /var/cache/gufo/continuation/inkling --stall-timeout-ms 60000
+
+HealthCmd=curl -fsS -m 10 http://127.0.0.1:18083/ready
+HealthTimeout=15s
+HealthStartPeriod=600s
+HealthInterval=30s
+HealthRetries=3
+HealthOnFailure=stop
+Notify=healthy
+StopSignal=SIGTERM
+StopTimeout=90
+
+[Service]
+TimeoutStartSec=1800
+TimeoutStopSec=180
+Restart=always
+RestartSec=10

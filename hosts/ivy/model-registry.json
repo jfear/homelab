@@ -1,0 +1,115 @@
+{
+  "schema": 1,
+  "provider": {
+    "id": "ivy",
+    "name": "ivy",
+    "api": "openai-completions",
+    "apiKey": "unused",
+    "compat": {
+      "thinkingFormat": "deepseek"
+    }
+  },
+  "budget": {
+    "usable_gib": 188,
+    "reserve_gib": 12,
+    "max_models": 2
+  },
+  "runtime": {
+    "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:c8700c98daa1d75c2b3a719f08ef2a56f827a84e43d633d6c8288b3e6d9ea7d1",
+    "version": "0.44.0",
+    "fallback_image": "ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:d7dd91fb093320dd655deaf8bf8a6c58ae38e383aaf5272c774ccf6a6a0a15c3",
+    "fallback_version": "0.41.0"
+  },
+  "legacy": {
+    "stop_units": ["ds4.service", "gufo.service", "ollama.service", "loom.service"],
+    "aliases": {
+      "ds4": "ds4.service"
+    }
+  },
+  "models": {
+    "deepseek-v41": {
+      "label": "DeepSeek V4.1 Flash Q2 (Gufo)",
+      "official_model_id": "deepseek41-q2",
+      "unit": "gufo-deepseek-v41.service",
+      "container": "gufo-deepseek-v41",
+      "quadlet": "gufo-deepseek-v41.container.j2",
+      "port": 18080,
+      "served_model_name": "deepseek-v4.1-flash-gufo",
+      "exclusive": true,
+      "budget_gib": 156,
+      "cache_ram_gib": 0,
+      "notes": "Gorgon Halo 192 GiB official recommendation: deepseek41-q2 (UD-Q2_K_XL, 7 shards, ~335 GB on disk) with DSpark and streamed experts. Gufo docs measure 156 GiB peak on Gorgon Halo; must run alone. Old cockpit UD-IQ2_XXS bundle is superseded.",
+      "pi": {
+        "id": "deepseek-v4.1-flash-gufo",
+        "name": "DeepSeek V4.1 Flash Q2 (Gufo)",
+        "reasoning": true,
+        "contextWindow": 1048576,
+        "maxTokens": 32768,
+        "input": ["text", "image"]
+      }
+    },
+    "qwen38-flash": {
+      "label": "Qwen3.8 Flash-Next (Gufo)",
+      "official_model_id": "flash-next-q4",
+      "unit": "gufo-qwen38-flash.service",
+      "container": "gufo-qwen38-flash",
+      "quadlet": "gufo-qwen38-flash.container.j2",
+      "port": 18081,
+      "served_model_name": "Qwen3.8-Flash-Next-UD-Q4_K_XL",
+      "exclusive": false,
+      "budget_gib": 104,
+      "cache_ram_gib": 12,
+      "notes": "Official default install includes weights, DFlash2 drafter (~362 MB) and BF16 vision projector (~0.9 GB). DFlash2 is the recommended decoding mode; optional MTP component is not needed.",
+      "pi": {
+        "id": "Qwen3.8-Flash-Next-UD-Q4_K_XL",
+        "name": "Qwen3.8 Flash-Next (Gufo)",
+        "reasoning": true,
+        "contextWindow": 262144,
+        "maxTokens": 32768,
+        "input": ["text", "image"]
+      }
+    },
+    "qwen4": {
+      "label": "Qwen4 35B-A3B (Gufo)",
+      "official_model_id": "qwen4-35b-a3b-q4",
+      "unit": "gufo-qwen4.service",
+      "container": "gufo-qwen4",
+      "quadlet": "gufo-qwen4.container.j2",
+      "port": 18082,
+      "served_model_name": "Qwen4-35B-A3B",
+      "exclusive": false,
+      "budget_gib": 44,
+      "cache_ram_gib": 8,
+      "notes": "Official default install includes weights, DFlash2 drafter (~240 MB) and BF16 vision projector (~0.9 GB). DFlash2 is recommended over embedded MTP.",
+      "pi": {
+        "id": "Qwen4-35B-A3B",
+        "name": "Qwen4 35B-A3B (Gufo)",
+        "reasoning": true,
+        "contextWindow": 1048576,
+        "maxTokens": 32768,
+        "input": ["text", "image"]
+      }
+    },
+    "inkling": {
+      "label": "Inkling 2 Mini (Gufo)",
+      "official_model_id": "inkling-2-mini",
+      "unit": "gufo-inkling.service",
+      "container": "gufo-inkling",
+      "quadlet": "gufo-inkling.container.j2",
+      "port": 18083,
+      "served_model_name": "Inkling-2-Mini",
+      "exclusive": false,
+      "budget_gib": 36,
+      "cache_ram_gib": 8,
+      "notes": "Official default install includes weights, DFlash2 drafter (~300 MB) and BF16 vision projector (~642 MB). Gufo 0.44 refuses the old DSpark drafter; DFlash2 is the supported mode.",
+      "pi": {
+        "id": "Inkling-2-Mini",
+        "name": "Inkling 2 Mini (Gufo)",
+        "reasoning": true,
+        "contextWindow": 1048576,
+        "maxTokens": 32768,
+        "input": ["text", "image"]
+      }
+    }
+  }
+}

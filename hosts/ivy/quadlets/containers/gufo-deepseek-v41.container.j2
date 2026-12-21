@@ -1,0 +1,54 @@
+# Gufo DeepSeek V4.1 Flash Q2 (Gorgon Halo 192 GiB, gfx1151)
+# Official Gorgon recommendation: deepseek41-q2 (UD-Q2_K_XL), DSpark,
+# streamed experts. Solo-only; budget keeps this unit exclusive in
+# hosts/ivy/model-registry.json. No [Install]: started explicitly by `just serve`.
+#
+# Official image pinned to immutable Gufo 0.44.0 manifest digest:
+#   ghcr.io/gufo-org/toolboxes/gufo-runtime:0.44.0
+# Fallback if the 0.44 smoke test fails: 0.41.0 digest d7dd91fb...
+[Unit]
+Description=Gufo DeepSeek V4.1 Flash Q2 inference server
+Documentation=https://gufo.blog/docs/0.44.0/models/deepseek-v4.1-flash
+After=network-online.target local-fs.target var-mnt-models.mount
+Wants=network-online.target
+StartLimitIntervalSec=7200
+StartLimitBurst=3
+
+[Container]
+Image=ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:c8700c98daa1d75c2b3a719f08ef2a56f827a84e43d633d6c8288b3e6d9ea7d1
+ContainerName=gufo-deepseek-v41
+
+# Official Gufo Quadlet pattern. core is in video+render groups in Ignition.
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+Network=pasta:--ipv4-only
+UserNS=keep-id:uid=1000,gid=1000
+Ulimit=memlock=-1
+
+# LAN-only publish (repo convention; Gufo docs warn it has no auth and
+# recommend loopback + reverse proxy). Rendered from inventory by `just sync`.
+PublishPort={{ hosts[host].ip }}:18080:18080
+
+Environment=XDG_CACHE_HOME=/var/cache
+Environment=GUFO_MODELS_DIR=/models
+Volume=/var/mnt/models/gufo:/models:ro,z
+Volume=/var/home/core/.local/state/gufo:/var/cache/gufo:rw,z
+
+Exec=gufo serve llm --model deepseek41-q2 --host 0.0.0.0 --port 18080 --served-model-name deepseek-v4.1-flash-gufo --context 1048576 --sessions 1 --max-tokens -1 --max-request-bytes 268435456 --stream-experts --speculative dspark --dspark-model /models/deepseek41-q2/DeepSeek-V4.1-Flash-1214-DSpark-draft-Q2K-Q4K.gguf --mmproj /models/deepseek41-q2/mmproj-BF16.gguf --think on --reasoning-effort high --preserve-thinking on --max-pending-per-client 4 --temperature 1.0 --top-p 1.0 --top-k 0 --min-p 0.0 --repeat-penalty 1.0 --presence-penalty 0.0 --frequency-penalty 0.0 --cache-disk /var/cache/gufo/continuation/deepseek-v41 --stall-timeout-ms 60000
+
+HealthCmd=curl -fsS -m 10 http://127.0.0.1:18080/ready
+HealthTimeout=15s
+HealthStartPeriod=1200s
+HealthInterval=30s
+HealthRetries=3
+HealthOnFailure=stop
+Notify=healthy
+StopSignal=SIGTERM
+StopTimeout=90
+
+[Service]
+TimeoutStartSec=1800
+TimeoutStopSec=180
+Restart=always
+RestartSec=10

@@ -7,6 +7,10 @@ version: 1.7.0
 passwd:
   users:
     - name: core
+      # Existing FCOS groups; needed by Gufo/GPU and --group-add keep-groups.
+      groups:
+        - video
+        - render
       ssh_authorized_keys:
 {% for key in defaults.ssh_keys %}
         - {{ key | tojson }}
@@ -42,6 +46,51 @@ storage:
       group:
         name: core
       mode: 0700
+    # Rootless quadlet directory (just sync also mkdir -p's this remotely).
+    - path: /var/home/core/.config/containers
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/home/core/.config/containers/systemd
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    # Persistent Gufo XDG state for --cache-disk / GGUF digest cache.
+    - path: /var/home/core/.local
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/home/core/.local/state
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/home/core/.local/state/gufo
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0700
+    # Legacy DS4 KV cache directory, kept for DS4-only models.
+    - path: /var/home/core/.cache
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/home/core/.cache/ds4-kv
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0700
   files:
     - path: /etc/hostname
       mode: 0644
@@ -57,8 +106,31 @@ storage:
         name: core
       contents:
         inline: {{ ENV.HF_TOKEN | trim | tojson }}
+    # Keep core's systemd user manager running across boot/logout so rootless
+    # quadlets can be started/stopped over SSH without an open login session.
+    - path: /var/lib/systemd/linger/core
+      mode: 0644
+      contents:
+        inline: ""
+    # Gufo host setup: unlimited locked memory avoids long GPU stalls.
+    - path: /etc/security/limits.d/99-gufo.conf
+      mode: 0644
+      contents:
+        inline: |
+          * soft memlock unlimited
+          * hard memlock unlimited
+    # Apply the same limit to the user systemd manager (quadlets inherit it).
+    - path: /etc/systemd/user.conf.d/90-homelab.conf
+      mode: 0644
+      contents:
+        inline: |
+          [Manager]
+          DefaultLimitMEMLOCK=infinity
 kernel_arguments:
   should_exist:
     - modprobe.blacklist=btusb
-    - ttm.pages_limit=46137344
+    # ttm.pages_limit is enough; amdgpu.gttsize is deprecated.
+    # ivy MemTotal 197141948 kB: gtt = 197141948/1024 - 4096 = 188425 MiB,
+    # pages = 188425 * 256 = 48236800 (184 GiB GTT).
+    - ttm.pages_limit=48236800
     - amd_iommu=off

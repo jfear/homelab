@@ -63,15 +63,32 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 
 ## AI model lifecycle (ivy)
 
-- One `.container` per runtime/model in `hosts/ivy/quadlets/containers/`
-  (`ds4.container`, `ollama.container`, …).
-- **No `[Install]` section**: no model auto-starts at boot.
-- `just serve ivy <model>` stops every known model unit, then starts the one
-  requested. `just unserve ivy` unloads. `just logs ivy <model>` follows.
-- Weights live on `/var/mnt/models/<dir>` (dedicated 2TB NVMe partition created
-  by Ignition), mounted read-only into the container.
-- KV caches live under `/var/home/core/.cache/<model>-kv` on the host.
-- GPU: `/dev/kfd` + `/dev/dri` + `--group-add keep-groups` (Strix Halo ROCm).
+- Official Gufo model quadlets use `ghcr.io/gufo-org/toolboxes/gufo-runtime`
+  pinned by digest (0.44.0), mounted `/var/mnt/models/gufo:/models:ro,z` and
+  `~/.local/state/gufo:/var/cache/gufo:rw,z`, with official health/restart
+  settings. Legacy `ds4.container` and example `ollama.container` remain.
+- All model units have **no `[Install]` section**: nothing auto-starts at boot.
+  They live in the sync channel (`hosts/ivy/quadlets/`, `just sync ivy`), not
+  baked into Ignition.
+- `hosts/ivy/model-registry.json` defines aliases, ports, pi metadata, legacy
+  stop units, and memory/solo rules. `just serve ivy <alias> [alias...]`
+  validates the set before stopping anything, stops non-target managed/legacy
+  units, starts targets (blocking on `/ready`), and regenerates the active-only
+  `providers.ivy` entry in local `~/.pi/agent/models.json`. `just unserve ivy`
+  unloads; `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
+- DeepSeek V4.1 Flash Q2 (`deepseek41-q2`) is exclusive; at most two other text
+  models run together within the registry budget. Official weights are installed
+  with `just gufo-install ivy <id>` under `/var/mnt/models/gufo/<id>/`; legacy
+  DS4 weights (`/var/mnt/models/ds4`, `ivy-ds4` pi provider) stay for DS4-only
+  models.
+- Gufo state (`--cache-disk`/digest cache) lives under
+  `/var/home/core/.local/state/gufo`; DS4 KV cache under
+  `/var/home/core/.cache/ds4-kv`; neither is in the repo.
+- GPU: `core` in `video`+`render` (Ignition), `/dev/kfd` + `/dev/dri` +
+  `GroupAdd=keep-groups` (rootless Podman/crun). Ignition also sets linger,
+  unlimited memlock, and `ttm.pages_limit=48236800` (184 GiB GTT).
+- LAN bind is rendered from `secrets/inventory.toml`; Gufo has no auth and a
+  reverse proxy is deferred.
 
 ## Private values (never in git)
 

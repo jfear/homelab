@@ -1,0 +1,48 @@
+# Gufo Qwen3.8 Flash-Next UD-Q4_K_XL + DFlash2 + BF16 vision
+# Can run solo or paired (budget: ~104 GiB model + 12 GiB RAM cache).
+# Official default `gufo model install flash-next-q4` provides weights,
+# DFlash2 drafter and mmproj. Optional MTP component is not used.
+# No [Install]: `just serve ivy qwen38-flash ...` starts it explicitly.
+[Unit]
+Description=Gufo Qwen3.8 Flash-Next inference server
+Documentation=https://gufo.blog/docs/0.44.0/models/qwen3.8-flash-next
+After=network-online.target local-fs.target var-mnt-models.mount
+Wants=network-online.target
+StartLimitIntervalSec=7200
+StartLimitBurst=3
+
+[Container]
+Image=ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:c8700c98daa1d75c2b3a719f08ef2a56f827a84e43d633d6c8288b3e6d9ea7d1
+ContainerName=gufo-qwen38-flash
+
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+Network=pasta:--ipv4-only
+UserNS=keep-id:uid=1000,gid=1000
+Ulimit=memlock=-1
+
+PublishPort={{ hosts[host].ip }}:18081:18081
+
+Environment=XDG_CACHE_HOME=/var/cache
+Environment=GUFO_MODELS_DIR=/models
+Volume=/var/mnt/models/gufo:/models:ro,z
+Volume=/var/home/core/.local/state/gufo:/var/cache/gufo:rw,z
+
+Exec=gufo serve llm --model flash-next-q4 --host 0.0.0.0 --port 18081 --served-model-name Qwen3.8-Flash-Next-UD-Q4_K_XL --context 262144 --sessions 1 --max-tokens 32768 --max-request-bytes 268435456 --speculative dflash2 --dflash-model /models/flash-next-q4/Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf --mmproj /models/flash-next-q4/mmproj-BF16.gguf --think on --reasoning-effort high --preserve-thinking on --max-pending-per-client 4 --cache-ram-bytes 12884901888 --cache-disk /var/cache/gufo/continuation/qwen38-flash --stall-timeout-ms 60000
+
+HealthCmd=curl -fsS -m 10 http://127.0.0.1:18081/ready
+HealthTimeout=15s
+HealthStartPeriod=600s
+HealthInterval=30s
+HealthRetries=3
+HealthOnFailure=stop
+Notify=healthy
+StopSignal=SIGTERM
+StopTimeout=90
+
+[Service]
+TimeoutStartSec=1800
+TimeoutStopSec=180
+Restart=always
+RestartSec=10

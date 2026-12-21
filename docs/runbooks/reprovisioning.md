@@ -27,6 +27,12 @@ First install of a blank machine is separate: see
 - **ivy only:** back up `/var/mnt/models` before the first run. The models disk
   is separate and Ignition reuses it (`wipe_table: false`,
   `wipe_filesystem: false`), but verify preservation rather than trusting it.
+  The current ivy Ignition also applies boot-time changes the live host does
+  not have yet: `core` in `video`+`render`, `ttm.pages_limit=48236800`
+  (no deprecated `amdgpu.gttsize`), lingering user manager, unlimited memlock,
+  Gufo state/quadlet directories, and the HF token at `~/.config/hf/token`.
+  Official Gufo bundles live under `/var/mnt/models/gufo/<model-id>/` and the
+  legacy `/var/mnt/models/ds4` tree is kept for DS4-only models.
 
 ## Recipe steps
 
@@ -133,9 +139,15 @@ non-production host before relying on kexec.
 
 ## One-time ivy window
 
-1. Back up `/var/mnt/models` on ivy.
+1. Record/back up `/var/mnt/models` on ivy (file manifest; external copy if
+   required — the 2TB models disk cannot be duplicated locally).
 2. Schedule a short inference outage and ensure physical/serial console is
    reachable.
 3. `just reprovision ivy`
-4. Confirm `/var/mnt/models` survived and the system disk was the only install
-   target; run `just verify ivy`.
+4. Confirm `/var/mnt/models` survived (old cockpit and DS4 bundles plus official
+   Gufo bundles), the system disk was the only install target, and boot-time
+   facts applied: hostname `ivy`, groups `video`+`render`, `ttm.pages_limit=48236800`,
+   linger, `ulimit -l unlimited`, `~/.config/hf/token`; run `just verify ivy`.
+5. Pull the official Gufo image if not pre-pulled, `just sync ivy`, then smoke
+   test `just serve ivy deepseek-v41` and the other models/pairs. Keep DS4 and
+   old bundles until smoke tests pass; clean up old cockpit Gufo bundles later.

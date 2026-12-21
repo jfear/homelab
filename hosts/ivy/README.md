@@ -1,7 +1,8 @@
 # ivy — AI inference host
 
-Framework Strix Halo, Fedora CoreOS. Only job: serve AI models. Always on, but
-**only one model is loaded at a time** — models are switched, not stacked.
+Framework Strix/Gorgon Halo class (`gfx1151`), Fedora CoreOS. Only job: serve
+AI models. Official Gufo bundles can run solo or in pairs; DeepSeek V4.1 Flash
+is exclusive because it fills the machine.
 
 ## Hardware facts baked into the Ignition config
 
@@ -25,48 +26,77 @@ Framework Strix Halo, Fedora CoreOS. Only job: serve AI models. Always on, but
   from the laptop, followed by kexec with `ivy.ign`; see
   `docs/runbooks/initial-install.md`.
 - Model dirs are created by Ignition: `ollama/ ds4/ gufo/ loom/`.
-- Kernel args: `modprobe.blacklist=btusb`, `ttm.pages_limit=46137344`,
-  `amd_iommu=off`.
-- GPU access comes from `/dev/kfd` + `/dev/dri` with `--group-add keep-groups`.
+- `core` is in groups `video` and `render`; GPU access comes from `/dev/kfd` +
+  `/dev/dri` with `GroupAdd=keep-groups` (rootless Podman/crun).
+- Kernel args: `modprobe.blacklist=btusb`, `ttm.pages_limit=48236800`
+  (184 GiB GTT on this 188 GiB `MemTotal`; `amdgpu.gttsize` is deprecated and
+  omitted), `amd_iommu=off`.
+- Ignition enables lingering for `core` (`/var/lib/systemd/linger/core`) and
+  unlimited locked memory (`/etc/security/limits.d/99-gufo.conf` +
+  `/etc/systemd/user.conf.d/90-homelab.conf`) so rootless quadlets survive
+  logout/reboot and Gufo can keep unified-memory buffers pinned.
+- Ignition creates `/var/home/core/.local/state/gufo` for Gufo's persistent
+  XDG state (`--cache-disk` and GGUF digest cache), plus the legacy
+  `/var/home/core/.cache/ds4-kv` for DS4.
 
 ## How models are served
 
-Today this was manual: SSH in, `podman run` a Strix Halo toolbox image, pass
-`-v /var/mnt/models/<dir>:/models:ro`. Quadlets now encode those exact
-commands:
+Models run as Podman Quadlets rendered from `hosts/ivy/quadlets/containers/`
+and synced with `just sync ivy` to `~/.config/containers/systemd/`. The Gufo
+model units use the official `ghcr.io/gufo-org/toolboxes/gufo-runtime` image
+pinned by digest (0.44.0), mount `/var/mnt/models/gufo` read-only and
+`~/.local/state/gufo` read-write, and use the official Quadlet health/restart
+pattern (`/ready`, `Notify=healthy`, `HealthOnFailure=stop`).
 
 ```
-hosts/ivy/quadlets/containers/ds4.container.j2     # DeepSeek V4.1 Flash cockpit server
-hosts/ivy/quadlets/containers/ollama.container.j2  # Ollama (example)
+hosts/ivy/quadlets/containers/gufo-deepseek-v41.container.j2  # deepseek41-q2, :18080
+hosts/ivy/quadlets/containers/gufo-qwen38-flash.container.j2  # flash-next-q4, :18081
+hosts/ivy/quadlets/containers/gufo-qwen4.container.j2         # qwen4-35b-a3b-q4, :18082
+hosts/ivy/quadlets/containers/gufo-inkling.container.j2       # inkling-2-mini, :18083
+hosts/ivy/quadlets/containers/ds4.container.j2                # legacy DS4, :8000
+hosts/ivy/quadlets/containers/ollama.container.j2             # Ollama (example)
 ```
 
-These are templates: `just sync ivy` renders them into
-`artifacts/render/ivy/quadlets/` and rsyncs that tree.
-
-Each model unit is a normal systemd unit with **no `[Install]` section**, so
-nothing auto-starts at boot. Pick a model explicitly:
+`hosts/ivy/model-registry.json` is the source of model aliases, ports, pi
+metadata, stop-list units and memory/pairing rules. Each model unit has **no
+`[Install]` section**, so nothing auto-starts at boot.
 
 ```sh
-just sync ivy          # after editing any quadlet
-just serve ivy ds4     # stop all model units, start ds4
-just logs ivy ds4      # follow it
-just unserve ivy       # unload
+just sync ivy                       # after editing quadlets
+just serve ivy deepseek-v41         # solo planning model
+just serve ivy qwen38-flash qwen4   # implementation + review pair
+just serve ivy ds4                  # legacy single DS4 unit
+just logs ivy qwen4                 # alias resolves to the unit
+just models-json ivy                # refresh pi models.json from active units
+just unserve ivy                    # unload all models
 ```
 
-Adding a model = copy a quadlet, point `Image`/`Exec` at the new toolbox and
-weights, then `just sync ivy`. See `docs/runbooks/add-model.md`.
+DeepSeek is exclusive; at most two other text models run together under the
+memory budget in the registry. `just serve` validates the set before stopping
+anything, stops non-target units (including legacy DS4), starts the targets and
+waits for `/ready`, then updates local `~/.pi/agent/models.json` (`providers.ivy`,
+active models only, per-model fixed `baseUrl`). Opening `/model` in pi reloads
+that file.
+
+Adding a model: install the official Gufo bundle with
+`just gufo-install ivy <model-id>` (or `just fetch` for other layouts), add its
+entry to `hosts/ivy/model-registry.json`, create the quadlet, `just sync ivy`,
+and `just serve ivy <alias>`. See `docs/runbooks/add-model.md`.
 
 ## Notes / gotchas
 
-- Weights are **read-only** in containers (`:ro`); KV cache goes to a host
-  path (`/var/home/core/.cache/<model>-kv`), never into the repo.
+- Weights are **read-only** in containers; Gufo's cache/state lives under
+  `/var/home/core/.local/state/gufo`, DS4 KV cache under
+  `/var/home/core/.cache/ds4-kv`, never in the repo.
 - The LAN bind address is rendered from `secrets/inventory.toml`
   (`hosts.ivy.ip`) by `just sync`; nothing is substituted on the host after
-  rsync.
-- `hosts/ivy/ivy.bu.j2` also writes the Hugging Face token to
-  `~/.config/hf/token` (mode `0400`, owner `core`). It comes from Proton Pass via
-  `secrets/hf.env`; Ignition is first-boot only, so rotating it needs a
-  reprovision.
-- After a reboot no model is loaded: run `just serve ivy <model>` (or add a
-  default via a systemd target later if that becomes annoying).
-- `hf` downloads go to `/var/mnt/models/<dir>/` via `just fetch`.
+  rsync. Gufo has no authentication; this is trusted-LAN exposure (a reverse
+  proxy is deferred).
+- `hosts/ivy/ivy.bu.j2` writes the Hugging Face token to
+  `~/.config/hf/token` (mode `0400`, owner `core`). It comes from Proton Pass
+  via `secrets/hf.env`; Ignition is first-boot only, so rotating it needs a
+  reprovision. `just fetch` and `just gufo-install` mount it read-only into
+  their containers.
+- DS4 models/weights are kept for models not available in Gufo; clean up DS4
+  only in a later pass after Gufo is reprovisioned and verified.
+- After a reboot no model is loaded: run `just serve ivy <alias...>`.
