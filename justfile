@@ -10,4 +10,4 @@ import 'just/power.just'
 [doc('show repo layout')]
 layout:
     @echo "hosts:   ivy toot dataripper laptop"
-    @echo "channels: ignition (just build/apply) | quadlets (just sync/serve)"
+    @echo "channels: ignition (just build/validate/build-general/reprovision) | quadlets (just sync/serve)"

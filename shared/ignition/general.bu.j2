@@ -1,0 +1,21 @@
+# General Ignition config for the live-USB first install.
+# Rendered by `just build-general` (no host selected) into
+# artifacts/general/general.bu, then built to artifacts/general/general.ign.
+# Deliberately minimal: SSH access plus a marker showing this is the general
+# stage. No hostname, storage, kernel args, or host-specific units — those come
+# from hosts/<host>/<host>.bu.j2 during the follow-up kexec reprovision.
+variant: fcos
+version: 1.7.0
+passwd:
+  users:
+    - name: core
+      ssh_authorized_keys:
+{% for key in defaults.ssh_keys %}
+        - {{ key | tojson }}
+{% endfor %}
+storage:
+  files:
+    - path: /etc/homelab/provisioning-stage
+      mode: 0644
+      contents:
+        inline: general

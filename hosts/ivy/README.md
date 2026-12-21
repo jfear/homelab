@@ -12,7 +12,18 @@ Framework Strix Halo, Fedora CoreOS. Only job: serve AI models. Always on, but
   `just build ivy` from `hosts.ivy.disks.system` in `secrets/inventory.toml`
   (gitignored). Never point `INSTALL_DEV` at the models disk.
 - Boot layout: `/boot` is ext4 on `nvme0n1p3`; the ESP is `nvme0n1p2`
-  (`EFI System`, normally unmounted). Mount p2 to copy iPXE; entries use p2.
+  (`EFI System`, normally unmounted) and is managed by the FCOS installer.
+- Reprovisioning uses **kexec**, not ESP staging or firmware entries. The safety
+  gate normalizes `INSTALL_DEV` and the inventory paths with `realpath -e`,
+  requires a match with `disks.system`, and refuses a match with `disks.models`.
+  Both sides come from the inventory, so a stale both-sides path passes
+  equality; normalization catches aliases/symlinks. **Back up `/var/mnt/models`
+  before the first ivy reprovision** and schedule a window (inference drops
+  during the install). Keep physical/serial console access available — there is
+  no firmware fallback after `kexec -e`.
+- First install (blank disk) uses a stock live USB + general Ignition hosted
+  from the laptop, followed by kexec with `ivy.ign`; see
+  `docs/runbooks/initial-install.md`.
 - Model dirs are created by Ignition: `ollama/ ds4/ gufo/ loom/`.
 - Kernel args: `modprobe.blacklist=btusb`, `ttm.pages_limit=46137344`,
   `amd_iommu=off`.

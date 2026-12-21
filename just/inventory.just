@@ -16,3 +16,9 @@ ip host:
 [private]
 mac host:
     @minijinja-cli --config-file minijinja.toml --select='hosts.{{host}}' inventory/query/mac.j2 secrets/inventory.toml
+
+# Print a host's inventory disk path: `just disk ivy system` / `just disk ivy models`
+# Prints nothing when the key is not defined for that host.
+[private]
+disk host key:
+    @minijinja-cli --config-file minijinja.toml --select='hosts.{{host}}' --define key='{{key}}' inventory/query/disk.j2 secrets/inventory.toml

@@ -1,0 +1,11 @@
+# General development toolbox for the laptop.
+# Build:  podman build -t homelab-devel hosts/laptop/toolbox/devel
+FROM registry.fedoraproject.org/fedora:latest
+
+RUN dnf install -y \
+        git just ripgrep fd-find jq \
+        openssh-clients rsync \
+        python3 python3-pip \
+    && dnf clean all
+
+CMD ["/bin/bash"]

@@ -16,24 +16,26 @@ directory; units shared between hosts live in `shared/`.
 .
 ├── minijinja.toml      # render config: strict, trim-blocks, no autoescape
 ├── justfile            # entry point; recipes live in just/
-├── just/               # inventory, coreos (butane→ignition), services, models, power
+├── just/               # inventory, coreos (butane→ignition, first-install, kexec reprovision), services, models, power
 ├── inventory/          # *.example files + query/ templates (committed)
 ├── secrets/            # inventory.toml + hf.env — real values (gitignored)
-├── shared/quadlets/   # units used by more than one host
+├── shared/
+│   ├── quadlets/       # units used by more than one host
+│   └── ignition/       # general.bu.j2: hostless Ignition for first install
 ├── hosts/
-│   ├── ivy/           # AI inference: one quadlet per model, switched on demand
-│   ├── toot/          # always-on services
-│   ├── dataripper/    # burst dev environment (wake on demand)
-│   └── laptop/        # toolbox images for development
-└── docs/              # architecture + runbooks
+│   ├── ivy/            # AI inference: one quadlet per model, switched on demand
+│   ├── toot/           # always-on services
+│   ├── dataripper/     # burst dev environment (wake on demand)
+│   └── laptop/         # toolbox images for development
+└── docs/               # architecture, research, runbooks
 ```
 
 Each host directory contains exactly what ships to it:
 
 - `<host>.bu.j2` — Butane template. `just build <host>` renders it to
   `<host>.bu`, then produces `<host>.ign`; both are gitignored artifacts.
-- `install.env.j2` — install target template, rendered to `install.env` by the
-  same command (when present).
+- `install.env.j2` — install target template (`INSTALL_DEV`), rendered to
+  `install.env` by the same command (when present).
 - `quadlets/` — Podman Quadlet templates (`*.container.j2`). `just sync <host>`
   renders them into `artifacts/render/<host>/` and rsyncs that tree to
   `~/.config/containers/systemd`. This is the fast, iterative channel: no
@@ -44,15 +46,50 @@ Two delivery channels, on purpose:
 1. **Ignition (Butane)** — boot-time, immutable facts: users, SSH keys, kernel
    args, filesystems, baked-in systemd units. `just build/validate` produces
    `<host>.ign`; it takes effect only at install/reprovision time, not on a
-   running host (see `docs/runbooks/reprovisioning.md`).
+   running host (see `docs/runbooks/`). The hostless general Ignition
+   (`shared/ignition/general.bu.j2`) is built by `just build-general` for first
+   install.
 2. **Quadlets** — services and containers. `just sync` then `systemctl --user`.
+
+## Provisioning
+
+**First install (physical, once per machine):** boot a stock Fedora CoreOS live
+USB and install with the general Ignition served from the laptop, then apply the
+host-specific Ignition via kexec.
+
+```sh
+just build-general              # artifacts/general/general.ign (SSH keys + marker only)
+just serve-general 8000         # binds hosts.laptop.ip; LAN-only firewall rule printed
+just first-install <host>       # prints the exact live-USB install commands
+# On the live console: coreos-installer install <INSTALL_DEV> --ignition-url ... --insecure-ignition
+just reprovision <host>         # kexec -> host Ignition -> verify
+```
+
+See `docs/runbooks/initial-install.md`. The custom `live-iso` recipe (stock live
+ISO + `--live-ignition` for live SSH) is deferred; console install is sufficient.
+
+**Routine reprovision (remote):**
+
+```sh
+just reprovision <host> [service]   # kexec + embedded rootfs + host Ignition
+just verify <host> [service]        # hostname, units, service, boot entry, kexec, marker
+```
+
+`reprovision` boots a fresh FCOS live kernel from the running host via kexec,
+with the host Ignition and install device baked into an embedded-rootfs initrd.
+No ESP staging, no boot-variable changes, no DHCP/TFTP/HTTP boot server, and no
+NIC driver table dependency. **Console access (physical or serial) is mandatory**
+for every kexec run. Artifact caches live under gitignored `artifacts/`
+(~930 MiB pxe kernel/initramfs/rootfs + ~1 GiB per host initrd); purge them with
+`just clean-artifacts`. See `docs/runbooks/reprovisioning.md`.
 
 ## Quickstart
 
-Requires on the laptop: `just`, `podman` (build/validate/fetch run Butane, the
-Ignition validator, and the HF CLI as containers), `rsync`, `ssh`, `wakeonlan`
-(for dataripper), `minijinja-cli` (renders the `*.j2` templates), and
-`pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
+Requires on the laptop: `just`, `minijinja-cli` (renders the `*.j2` templates),
+`just` recipes use local or container tools for `butane`, `ignition-validate`,
+and `coreos-installer`, plus `podman` (build/validate/download/fetch run as
+containers when no local binary exists), `rsync`, `ssh`, `wakeonlan` (for
+dataripper), and `pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
 
 ```sh
 # once: renderer + vault access
@@ -65,12 +102,13 @@ cp inventory/hf.env.example secrets/hf.env
 
 just build ivy                                     # ivy.bu.j2 -> ivy.bu -> ivy.ign
 just validate ivy
+just build-general                                 # general Ignition for first install
 just sync ivy                                      # render + push quadlets
 just serve ivy ds4                                 # load DeepSeek, unload others
 ```
 
-`just ip <host>` and `just mac <host>` print a single inventory value, so the
-recipes never parse TOML themselves.
+`just ip <host>`, `just mac <host>`, and `just disk <host> system|models` print
+single inventory values, so recipes never parse TOML themselves.
 
 ## Public repo rules
 
@@ -88,7 +126,8 @@ This repo is public. Never commit:
   referenced by `secrets/hf.env` (a `pass://` URI, not the token). `just build
   ivy` bakes it into the Ignition config, which writes it to
   `~/.config/hf/token` on ivy at first boot.
-- Built `.ign`, `.bu`, `install.env`, and rendered quadlets — all artifacts.
+- Built `.ign`, `.bu`, `install.env`, rendered quadlets, and `artifacts/`
+  caches — all gitignored artifacts.
 
 Fine to commit: public SSH keys, hardware model names, hostnames, kernel args,
 and the model names/flags — these make the repo reproducible.

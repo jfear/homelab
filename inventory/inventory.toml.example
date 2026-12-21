@@ -22,7 +22,7 @@ model_dirs = ["ollama", "ds4", "gufo", "loom"]
 [hosts.ivy.disks]
 # Weights disk. Rendered with wipe_table: false — never the install target.
 models = "/dev/disk/by-id/nvme-<models-disk-model>_<models-disk-serial>_1"
-# System disk, rendered as INSTALL_DEV.
+# System disk, rendered as INSTALL_DEV and used by kexec reprovisioning.
 system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
 
 [hosts.toot]
@@ -30,8 +30,6 @@ ip = "toot.example.lan"
 
 [hosts.toot.disks]
 system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
-# ESP partition number on the system disk, used by `just reprovision`.
-esp_part = 2
 
 [hosts.dataripper]
 ip = "dataripper.example.lan"
