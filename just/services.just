@@ -4,7 +4,7 @@
 # removed. LAN binds come from the rendered units, so nothing is substituted on
 # the host afterwards.
 # Render <host>/quadlets/*.container.j2, push to ~/.config/containers/systemd, reload.
-sync host:
+sync host dry_run="0":
     #!/usr/bin/env bash
     set -euo pipefail
     ip=$(just ip "{{host}}")
@@ -23,6 +23,16 @@ sync host:
         minijinja-cli --config-file minijinja.toml --define host="{{host}}" \
             --output "$out" "$tpl" secrets/inventory.toml
     done < <(find "hosts/{{host}}/quadlets" -name '*.j2' -print0)
+
+    # Post-render safety: refuse to push a quadlet that kept a Jinja marker
+    # (minijinja --strict catches missing vars; this catches stray literals).
+    python3 scripts/check_repo.py --rendered "$stage"
+
+    if [ "{{dry_run}}" = "1" ]; then
+        echo "dry run — changes that would be pushed to {{host}}:"
+        rsync -avz --delete --dry-run --exclude=.gitkeep "$stage/" "core@${ip}:.config/containers/systemd/"
+        exit 0
+    fi
 
     ssh "core@${ip}" "mkdir -p .config/containers/systemd"
     rsync -avz --delete --exclude=.gitkeep "$stage/" "core@${ip}:.config/containers/systemd/"
@@ -192,3 +202,26 @@ logs host model:
 # Thin alias for `just models-json ivy` (the common one-step refresh).
 pi-reload:
     just models-json ivy
+
+# Show host status: hostname, failed/active units, memory, disk, and GPU (ivy).
+status host:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip=$(just ip "{{host}}")
+    ssh "core@${ip}" 'bash -s' <<'REMOTE'
+    set -uo pipefail
+    echo "=== status: $(hostnamectl --static 2>/dev/null || hostname) ==="
+    echo "--- uptime / load ---"; uptime
+    echo "--- failed units (user) ---"
+    systemctl --user --failed --plain --no-legend 2>/dev/null || echo "(none)"
+    echo "--- failed units (system) ---"
+    systemctl --failed --plain --no-legend 2>/dev/null || echo "(none)"
+    echo "--- active user services ---"
+    systemctl --user list-units --type=service --state=active --plain --no-legend 2>/dev/null | awk '{print "  " $1}'
+    echo "--- memory ---"; free -h
+    echo "--- disk ---"; df -h /; [ -d /var/mnt/models ] && df -h /var/mnt/models
+    if command -v rocm-smi >/dev/null 2>&1; then
+        echo "--- GPU (rocm-smi) ---"
+        rocm-smi --showuse --showmemuse 2>/dev/null | sed -n '1,20p' || true
+    fi
+    REMOTE

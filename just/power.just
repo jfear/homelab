@@ -1,12 +1,30 @@
 # Power management for hosts that are not always on (dataripper).
 
-# Wake a host with Wake-on-LAN. MAC stays in secrets/inventory.toml (gitignored).
-wake host:
+# Wake a host with Wake-on-LAN; wait=1 blocks until it accepts ssh (WAKE_TIMEOUT secs).
+wake host wait="0":
     #!/usr/bin/env bash
     set -euo pipefail
     mac=$(just mac "{{host}}")
     [ -n "$mac" ] || { echo "set hosts.{{host}}.wol_mac in secrets/inventory.toml"; exit 1; }
     wakeonlan "$mac"
+    echo "sent Wake-on-LAN to {{host}} ($mac)"
+    if [ "{{wait}}" = "1" ]; then
+        ip=$(just ip "{{host}}")
+        [ -n "$ip" ] || { echo "set hosts.{{host}}.ip in secrets/inventory.toml"; exit 1; }
+        timeout_s="${WAKE_TIMEOUT:-120}"
+        echo "waiting up to ${timeout_s}s for {{host}} ($ip) to accept ssh..."
+        deadline=$(( $(date +%s) + timeout_s ))
+        while [ "$(date +%s)" -lt "$deadline" ]; do
+            if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
+                "core@${ip}" true 2>/dev/null; then
+                echo "{{host}} is up"
+                exit 0
+            fi
+            sleep 3
+        done
+        echo "{{host}} did not come up within ${timeout_s}s" >&2
+        exit 1
+    fi
 
 # Graceful shutdown; interactive confirmation unless YES=1 (for scripts).
 off host:

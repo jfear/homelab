@@ -185,10 +185,11 @@ def check_inventory() -> None:
 
 # ---------- 3. rendered quadlets ----------
 
-def check_rendered() -> None:
-    render_root = REPO_ROOT / "artifacts" / "render"
+def check_rendered(render_root: Path | None = None) -> None:
+    if render_root is None:
+        render_root = REPO_ROOT / "artifacts" / "render"
     if not render_root.exists():
-        ok("artifacts/render absent (skipping rendered-quadlet marker check)")
+        ok(f"{render_root} absent (skipping rendered-quadlet marker check)")
         return
     bad = []
     for path in sorted(render_root.rglob("*")):
@@ -199,7 +200,10 @@ def check_rendered() -> None:
         except OSError:
             continue
         if re.search(r"\{\{|\{%|\}\}|%}", text):
-            bad.append(str(path.relative_to(REPO_ROOT)))
+            try:
+                bad.append(str(path.relative_to(REPO_ROOT)))
+            except ValueError:
+                bad.append(str(path))
     if bad:
         for b in bad:
             error(f"unresolved Jinja marker in rendered file: {b}")
@@ -207,7 +211,24 @@ def check_rendered() -> None:
         ok("rendered quadlets: no unresolved Jinja markers")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="check_repo.py", description=__doc__)
+    ap.add_argument("--rendered", type=Path, metavar="DIR",
+                    help="check only this rendered-quadlet dir for unresolved "
+                         "Jinja markers, then exit (used by `just sync`)")
+    args = ap.parse_args(argv)
+
+    if args.rendered is not None:
+        check_rendered(args.rendered)
+        if ERRORS:
+            print(f"\nFAIL: {len(ERRORS)} problem(s):", file=sys.stderr)
+            for e in ERRORS:
+                print(f"  - {e}", file=sys.stderr)
+            return 1
+        print(f"PASS: no unresolved Jinja markers in {args.rendered}")
+        return 0
+
     print("check_repo: static consistency checks")
     check_registry_quadlets()
     check_inventory()
