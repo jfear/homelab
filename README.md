@@ -28,7 +28,7 @@ directory; units shared between hosts live in `shared/`.
 │   ├── toot/           # always-on services
 │   ├── dataripper/     # burst dev environment (wake on demand)
 │   └── laptop/         # toolbox images for development
-└── docs/               # architecture, research, runbooks
+└── docs/               # architecture, runbooks
 ```
 
 Each host directory contains exactly what ships to it:
@@ -68,6 +68,11 @@ just reprovision <host>         # kexec -> host Ignition -> verify
 
 See `docs/runbooks/initial-install.md`. The custom `live-iso` recipe (stock live
 ISO + `--live-ignition` for live SSH) is deferred; console install is sufficient.
+
+`just serve-general` binds `hosts.laptop.ip` (never `0.0.0.0`) and prints a
+LAN-only *runtime* firewall rule (lost on reboot/reload by design). The
+first-install fetch is plain HTTP with `--insecure-ignition`, so keep the
+serving laptop and the target on a trusted LAN.
 
 **Routine reprovision (remote):**
 

@@ -54,8 +54,7 @@ sudo dd if=artifacts/iso/<stock-live>.iso of=/dev/sdX bs=4M status=progress conv
 ```
 
 A custom `live-iso` recipe (stock live ISO + `--live-ignition` for SSH in the
-live environment) is deferred. It is not needed for console first install; see
-[`../research/03-install-artifacts.md`](../research/03-install-artifacts.md).
+live environment) is deferred. It is not needed for console first install.
 
 Boot the target from the USB and pick the live entry in the firmware boot order
 or boot menu.

@@ -40,9 +40,12 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
   run `coreos-installer install <INSTALL_DEV> --ignition-url
   http://<laptop-ip>:8000/general.ign --insecure-ignition` on the console. The
   laptop serves the general Ignition with `just build-general` +
-  `just serve-general` (`hosts.laptop.ip`, never `0.0.0.0`, LAN-only firewall
-  rule). `just first-install <host>` prints the exact commands. The installed
-  system has SSH access and `/etc/homelab/provisioning-stage` containing
+  `just serve-general` (`hosts.laptop.ip`, never `0.0.0.0`; it prints a
+  LAN-only *runtime* firewall rule, lost on reboot/reload by design). The fetch
+  is plain HTTP with `--insecure-ignition`, so keep laptop and target on a
+  trusted LAN. `just first-install <host>` prints the exact commands. The
+  installed system has SSH access and `/etc/homelab/provisioning-stage`
+  containing
   `general`, and no host-specific settings yet. See
   `docs/runbooks/initial-install.md`.
 - **Routine reprovision (remote):** `just reprovision <host> [service]` builds
@@ -73,9 +76,11 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 - `hosts/ivy/model-registry.json` defines aliases, ports, pi metadata, legacy
   stop units, and memory/solo rules. `just serve ivy <alias> [alias...]`
   validates the set before stopping anything, stops non-target managed/legacy
-  units, starts targets (blocking on `/ready`), and regenerates the active-only
-  `providers.ivy` entry in local `~/.pi/agent/models.json`. `just unserve ivy`
-  unloads; `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
+  units, and starts targets. Managed Gufo targets block on `/ready` and
+  regenerate the active-only `providers.ivy` entry in local
+  `~/.pi/agent/models.json`; the legacy `ds4` target is fire-and-forget (no
+  `/ready` gate, no `providers.ivy` rewrite). `just unserve ivy` unloads;
+  `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
 - DeepSeek V4.1 Flash Q2 (`deepseek41-q2`) is exclusive; at most two other text
   models run together within the registry budget. Official weights are installed
   with `just gufo-install ivy <id>` under `/var/mnt/models/gufo/<id>/`; legacy

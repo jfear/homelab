@@ -13,6 +13,8 @@ text models may run in pairs within the memory budget recorded in
 | `inkling` | `gufo-inkling.service` | 18083 | `inkling-2-mini` | ~36 GiB + 8 GiB cache |
 | `ds4` | `ds4.service` | 8000 | legacy DS4 | exclusive |
 
+Snapshot — `hosts/ivy/model-registry.json` is the source of truth.
+
 ```sh
 just sync ivy                       # if quadlets/registry changed since last deploy
 just serve ivy deepseek-v41         # solo (e.g. planning)
@@ -24,10 +26,14 @@ just unserve ivy                    # unload everything
 
 `just serve` validates the alias set and memory budget **before** stopping
 anything. It then stops non-target units (including legacy `ds4.service` and
-the other legacy stop units), starts targets with `systemctl --user start`
-(which blocks until `/ready` through `Notify=healthy`), checks `/ready` and
-`/v1/models`, and rewrites local `~/.pi/agent/models.json` (`providers.ivy`,
-active managed models only). Existing `ivy-ds4` stays available.
+the other legacy stop units) and starts the targets.
+
+For **managed Gufo models**, `systemctl --user start` blocks until `/ready`
+through `Notify=healthy`; `just serve` then checks `/ready` and `/v1/models`
+and rewrites local `~/.pi/agent/models.json` (`providers.ivy`, active managed
+models only). The legacy **`ds4`** path is fire-and-forget: no `/ready` gate
+and no `providers.ivy` rewrite, so the existing `ivy-ds4` provider stays
+available and unchanged.
 
 Notes:
 

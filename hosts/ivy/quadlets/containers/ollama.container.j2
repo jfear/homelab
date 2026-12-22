@@ -1,8 +1,9 @@
 # Rendered by `just sync ivy` into artifacts/render/ivy/quadlets/ (gitignored),
 # then rsynced to ~/.config/containers/systemd/ on the host.
 #
-# Ollama on ivy. Example of a second runtime; start it instead of ds4:
-#   just serve ivy ollama
+# Ollama on ivy. Example of a second runtime. Not a `just serve` target (there
+# is no registry alias); it is only in the legacy stop-list, so `just serve`
+# and `just unserve` stop it. Start it manually: `systemctl --user start ollama`.
 # No [Install]: it does not start on boot.
 [Unit]
 Description=Ollama (%i models on the models drive)

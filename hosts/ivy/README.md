@@ -77,10 +77,12 @@ just unserve ivy                    # unload all models
 
 DeepSeek is exclusive; at most two other text models run together under the
 memory budget in the registry. `just serve` validates the set before stopping
-anything, stops non-target units (including legacy DS4), starts the targets and
-waits for `/ready`, then updates local `~/.pi/agent/models.json` (`providers.ivy`,
-active models only, per-model fixed `baseUrl`). Opening `/model` in pi reloads
-that file.
+anything, stops non-target units (including legacy DS4), and starts the
+targets. For managed Gufo models it waits for `/ready` and updates local
+`~/.pi/agent/models.json` (`providers.ivy`, active models only, per-model
+fixed `baseUrl`); the legacy `ds4` path is fire-and-forget (no `/ready` gate,
+no `providers.ivy` rewrite, `ivy-ds4` unchanged). Opening `/model` in pi
+reloads that file.
 
 Adding a model: install the official Gufo bundle with
 `just gufo-install ivy <model-id>` (or `just fetch` for other layouts), add its
