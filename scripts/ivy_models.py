@@ -186,6 +186,9 @@ def cmd_plan(args: argparse.Namespace) -> int:
         for unit in stops:
             print(f"STOP\t{unit}")
         print(f"START\t{target_unit}")
+        # Signal the legacy fire-and-forget path so callers can warn that there
+        # is no /ready gate and providers.ivy is not rewritten for legacy units.
+        print(f"LEGACY\t{target_unit}")
         return 0
 
     resolved = validate_active(registry, active)
@@ -236,12 +239,11 @@ def cmd_runtime_image(args: argparse.Namespace) -> int:
 def cmd_active_aliases(args: argparse.Namespace) -> int:
     registry = load_registry(args.registry)
     active_units = set(args.units)
-    keys = []
     for key, model in registry["models"].items():
         if model.get("unit") in active_units:
-            keys.append(key)
-    if keys:
-        print(" ".join(keys))
+            # One alias per line: newline-delimited output is unambiguous for
+            # callers reading into a bash array (mapfile), unlike space-joined.
+            print(key)
     return 0
 
 

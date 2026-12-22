@@ -43,7 +43,7 @@ serve host *models:
     models=({{models}})
     plan=$(python3 scripts/ivy_models.py --registry "$reg" plan --active "${models[@]}")
 
-    stop_units=(); start_units=(); endpoints=(); pi_active=()
+    stop_units=(); start_units=(); endpoints=(); pi_active=(); legacy_serving=0
     while IFS=$'\t' read -r kind a b; do
         [ -n "${kind:-}" ] || continue
         case "$kind" in
@@ -51,14 +51,21 @@ serve host *models:
             START) start_units+=("$a");;
             ENDPOINT) endpoints+=("$b");;
             PI_ACTIVE) pi_active+=("$a");;
+            LEGACY) legacy_serving=1;;
         esac
     done <<< "$plan"
+
+    if [ "$legacy_serving" = 1 ]; then
+        echo "note: legacy DS4 is fire-and-forget — no /ready gate and" >&2
+        echo "      providers.ivy is not rewritten; the ivy-ds4 provider stays as-is." >&2
+    fi
 
     if [ -n "${stop_units[*]:-}" ]; then
         # Stop each unit separately: a single `systemctl stop` transaction aborts
         # entirely if any listed unit is not loaded (legacy units may be absent).
         # Then verify every stop target is inactive before starting new models.
-        ssh "core@${ip}" "bash -s -- ${stop_units[*]}" <<'REMOTE'
+        stop_args=$(printf '%q ' "${stop_units[@]}")
+        ssh "core@${ip}" "bash -s -- $stop_args" <<'REMOTE'
     set -euo pipefail
     for unit in "$@"; do
         systemctl --user stop "$unit" >/dev/null 2>&1 || true
@@ -71,12 +78,18 @@ serve host *models:
     done
     REMOTE
     fi
-    ssh "core@${ip}" "systemctl --user start ${start_units[*]}"
-    if [ -n "${endpoints[*]:-}" ]; then
+    start_args=$(printf '%q ' "${start_units[@]}")
+    serve_failed=0
+    ssh "core@${ip}" "systemctl --user start $start_args" || serve_failed=1
+    # Skip the readiness probe when start already failed: there is nothing to
+    # wait for, and probing would just burn READY_TIMEOUT before diagnostics.
+    if [ "$serve_failed" = 0 ] && [ -n "${endpoints[*]:-}" ]; then
         # Probe the LAN address, not 127.0.0.1: the quadlets publish on the
         # host IP only (pasta binds host-ip:port), so loopback never listens.
         # Retry while the model loads; READY_TIMEOUT caps the wait per port.
-        ssh "core@${ip}" "READY_TIMEOUT='${READY_TIMEOUT:-}' bash -s -- '$ip' ${endpoints[*]}" <<'REMOTE'
+        ep_args=$(printf '%q ' "${endpoints[@]}")
+        ip_arg=$(printf '%q' "$ip")
+        ssh "core@${ip}" "READY_TIMEOUT='${READY_TIMEOUT:-}' bash -s -- $ip_arg $ep_args" <<'REMOTE' || serve_failed=1
     set -euo pipefail
     host_ip="$1"; shift
     timeout_s="${READY_TIMEOUT:-900}"
@@ -93,6 +106,25 @@ serve host *models:
         echo "ready: $host_ip:$p"
     done
     REMOTE
+    fi
+
+    # Fail fast with actionable output: if `systemctl start` or the readiness
+    # probe failed, dump per-unit state and recent journal before exiting so the
+    # cause is visible instead of just a port/timeout message.
+    if [ "$serve_failed" = 1 ]; then
+        echo "serve failed; collecting per-unit diagnostics..." >&2
+        diag_args=$(printf '%q ' "${start_units[@]}")
+        ssh "core@${ip}" "bash -s -- $diag_args" <<'REMOTE'
+    set -uo pipefail
+    for unit in "$@"; do
+        echo "===== $unit ====="
+        systemctl --user is-failed "$unit" && echo "(unit is in failed state)" || true
+        systemctl --user status "$unit" --no-pager --full 2>&1 | tail -n 15 || true
+        echo "--- recent journal (last 50 lines) ---"
+        journalctl --user -u "$unit" --no-pager -n 50 2>&1 | tail -n 50 || true
+    done
+    REMOTE
+        exit 1
     fi
 
     if [ -n "${pi_active[*]:-}" ]; then
@@ -113,7 +145,8 @@ unserve host:
     reg="hosts/{{host}}/model-registry.json"
     mapfile -t stop_units < <(python3 scripts/ivy_models.py --registry "$reg" stop-list)
     if [ -n "${stop_units[*]:-}" ]; then
-        ssh "core@${ip}" "bash -s -- ${stop_units[*]}" <<'REMOTE'
+        stop_args=$(printf '%q ' "${stop_units[@]}")
+        ssh "core@${ip}" "bash -s -- $stop_args" <<'REMOTE'
     set -euo pipefail
     for unit in "$@"; do
         systemctl --user stop "$unit" >/dev/null 2>&1 || true
@@ -135,13 +168,11 @@ models-json host:
     set -euo pipefail
     ip=$(just ip "{{host}}")
     reg="hosts/{{host}}/model-registry.json"
-    units=$(ssh "core@${ip}" "systemctl --user list-units --state=active --plain --no-legend" | awk '$1 ~ /\.service$/ {print $1}')
-    # shellcheck disable=SC2086
-    aliases=$(python3 scripts/ivy_models.py --registry "$reg" active-aliases --units $units)
-    if [ -n "$aliases" ]; then
-        # shellcheck disable=SC2086
+    mapfile -t units < <(ssh "core@${ip}" "systemctl --user list-units --state=active --plain --no-legend" | awk '$1 ~ /\.service$/ {print $1}')
+    mapfile -t aliases < <(python3 scripts/ivy_models.py --registry "$reg" active-aliases --units ${units[@]+"${units[@]}"})
+    if [ "${#aliases[@]}" -gt 0 ]; then
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
-            --out "$HOME/.pi/agent/models.json" --host "$ip" --active $aliases
+            --out "$HOME/.pi/agent/models.json" --host "$ip" --active "${aliases[@]}"
     else
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
             --out "$HOME/.pi/agent/models.json" --host "$ip"
@@ -156,3 +187,8 @@ logs host model:
     reg="hosts/{{host}}/model-registry.json"
     unit=$(python3 scripts/ivy_models.py --registry "$reg" unit --alias '{{model}}')
     ssh "core@${ip}" "journalctl --user -u '$unit' -f"
+
+# Regenerate the local pi models.json from ivy's active model units.
+# Thin alias for `just models-json ivy` (the common one-step refresh).
+pi-reload:
+    just models-json ivy
