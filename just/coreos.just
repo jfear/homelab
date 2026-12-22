@@ -55,7 +55,7 @@ build host:
     else
         podman run --rm \
             --volume "$PWD/hosts/{{host}}:/config:z" \
-            quay.io/coreos/butane:latest \
+            quay.io/coreos/butane:latest@sha256:d8624c412988678b03b3f24a0129057cc7504328f148471414c44bd25c286816 \
             --output "/config/{{host}}.ign" "/config/{{host}}.bu"
     fi
 
@@ -68,7 +68,7 @@ validate host: (build host)
     if command -v ignition-validate >/dev/null; then
         ignition-validate "$ign"
     else
-        podman run --rm -i quay.io/coreos/ignition-validate:release - < "$ign"
+        podman run --rm -i quay.io/coreos/ignition-validate:release@sha256:3b21a2271b4cfe295bc5fea25f61ab732d0578654863971013fb47a528ca836a - < "$ign"
     fi
     echo "{{host}}.ign is valid Ignition"
 
@@ -97,14 +97,14 @@ build-general:
     else
         podman run --rm \
             --volume "$PWD/artifacts/general:/config:z" \
-            quay.io/coreos/butane:latest \
+            quay.io/coreos/butane:latest@sha256:d8624c412988678b03b3f24a0129057cc7504328f148471414c44bd25c286816 \
             --output /config/general.ign /config/general.bu
     fi
 
     if command -v ignition-validate >/dev/null; then
         ignition-validate "$ign"
     else
-        podman run --rm -i quay.io/coreos/ignition-validate:release - < "$ign"
+        podman run --rm -i quay.io/coreos/ignition-validate:release@sha256:3b21a2271b4cfe295bc5fea25f61ab732d0578654863971013fb47a528ca836a - < "$ign"
     fi
     echo "$ign is valid Ignition"
 
@@ -198,7 +198,7 @@ pxe-artifacts:
     else
         podman run --rm --pull=always --security-opt label=disable \
             --volume "$PWD:/data:z" -w /data \
-            quay.io/coreos/coreos-installer:release download -f pxe -C "$pxe"
+            quay.io/coreos/coreos-installer:release@sha256:6f48c735dd84156672d756a9a43434e75ceea5114f128c07d680fdc3e2d6ed79 download -f pxe -C "$pxe"
     fi
 
     for f in "$pxe"/*-live-kernel.x86_64 "$pxe"/*-live-initramfs.x86_64.img "$pxe"/*-live-rootfs.x86_64.img; do
@@ -256,7 +256,7 @@ kexec-initrd host: (build host)
     else
         podman run --rm --pull=always --security-opt label=disable \
             --volume "$PWD:/data:z" -w /data \
-            quay.io/coreos/coreos-installer:release pxe customize \
+            quay.io/coreos/coreos-installer:release@sha256:6f48c735dd84156672d756a9a43434e75ceea5114f128c07d680fdc3e2d6ed79 pxe customize \
             --dest-device "$INSTALL_DEV" \
             --dest-ignition "hosts/{{host}}/{{host}}.ign" \
             -o "$dir/initramfs.img" \

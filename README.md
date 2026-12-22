@@ -99,7 +99,10 @@ dataripper), and `pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
 
 ```sh
 # once: renderer + vault access
-curl -sSfL https://github.com/mitsuhiko/minijinja/releases/latest/download/minijinja-cli-installer.sh | sh
+# minijinja-cli: pin to a specific release (not `latest`); it is a short,
+# readable script — skim it before running. To bump, change the version below.
+curl -sSfL -o /tmp/minijinja-cli-installer.sh https://github.com/mitsuhiko/minijinja/releases/download/3.1.0/minijinja-cli-installer.sh
+sh /tmp/minijinja-cli-installer.sh
 pass-cli login   # interactive; never put an expanded --pat token on a command line
 
 # once: private values (addresses, MACs, disk ids; Proton Pass reference)

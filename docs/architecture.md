@@ -98,6 +98,23 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 - LAN bind is rendered from `secrets/inventory.toml`; Gufo has no auth and a
   reverse proxy is deferred.
 
+## Pinned container images
+
+External images are pinned by digest (`image:tag@sha256:...`) so builds are
+reproducible and a moved tag cannot silently change what runs. Pinned refs live
+in `hosts/ivy/quadlets/containers/*.container.j2` (Gufo runtime, legacy DS4),
+`hosts/laptop/toolbox/devel/Containerfile` (Fedora base), `hosts/toot/toot.bu.j2`
+(uptime-kuma), and `just/coreos.just` (butane / ignition-validate /
+coreos-installer fallbacks used when no local binary exists).
+
+To bump one: resolve the tag's current multi-arch index digest (registry API,
+`skopeo inspect`, or `podman pull` then inspect the image), replace the
+`@sha256:...` in the file, then re-run `just test` and `just check`. The Gufo
+runtime digest is tracked in `hosts/ivy/model-registry.json` (`runtime.image`,
+with `runtime.fallback_image`) and mirrored in the Gufo quadlets' `Image=`
+lines. The ollama example quadlet still names a since-removed image; replace it
+before use.
+
 ## Private values (never in git)
 
 | Value | Where it lives | Rendered by |

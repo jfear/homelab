@@ -14,7 +14,7 @@ Description=DS4 cockpit inference server (Strix Halo / ROCm)
 After=network-online.target
 
 [Container]
-Image=docker.io/kyuz0/strix-halo-ds4-toolbox:rocm-10.0
+Image=docker.io/kyuz0/strix-halo-ds4-toolbox:rocm-10.0@sha256:70ce3c98c486f65bfec93ab11116270f7215c120f1ee7fa40e447939c367567e
 ContainerName=ds4-cockpit-server
 
 # GPU: /dev/kfd + /dev/dri, keep-groups for the render/video groups.

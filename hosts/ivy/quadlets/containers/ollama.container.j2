@@ -10,7 +10,9 @@ Description=Ollama (%i models on the models drive)
 After=network-online.target
 
 [Container]
-# TODO: pin the Strix Halo toolbox image you actually use, by digest.
+# TODO: docker.io/kyuz0/strix-halo-ollama-toolbox is no longer on Docker Hub
+# (object not found), so this example cannot pull. Replace it with a real Strix
+# Halo ollama image and pin it by digest before using this unit.
 Image=docker.io/kyuz0/strix-halo-ollama-toolbox:rocm
 ContainerName=ollama
 
