@@ -32,7 +32,8 @@ build host:
         env_flag=(--env)
         "${render[@]}" true || {
             echo "pass-cli could not resolve secrets/hf.env." >&2
-            echo '  broken session?  pass-cli logout --force && pass-cli login --pat "$PROTON_PASS_PERSONAL_ACCESS_TOKEN"' >&2
+            echo '  broken session?  pass-cli logout --force && pass-cli login' >&2
+            echo '  (log in interactively; never pass an expanded --pat token on a command line)' >&2
             echo "  wrong reference? check secrets/hf.env (pass://vault/item/field)" >&2
             exit 1
         }

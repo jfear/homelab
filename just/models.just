@@ -10,6 +10,12 @@
 #
 # The model lands in /var/mnt/models/<dir>/, which quadlets mount read-only.
 # Official Gufo bundles land under /var/mnt/models/gufo/<model-id>/.
+#
+# TODO(deferred): `just fetch` references docker.io/crazymax/hf-cli, which no
+# longer exists on Docker Hub, so it cannot pull. There is no official HF CLI
+# image; before relying on fetch, build a small pinned image or run the CLI via
+# a pinned runner (e.g. `uvx huggingface_hub`). The token handling below is
+# already safe for whatever image replaces it.
 # Pull a Hugging Face repo/file into /var/mnt/models/<dir>/ on ivy.
 fetch repo dir file="":
     #!/usr/bin/env bash
@@ -24,7 +30,11 @@ fetch repo dir file="":
     args+=(--local-dir "/var/mnt/models/$dir")
     token_args=()
     if [ -f "$HOME/.config/hf/token" ]; then
-        token_args=(-v "$HOME/.config/hf/token:/token:ro,z" -e HF_TOKEN="$(cat "$HOME/.config/hf/token")")
+        # Keep the token out of argv: export it into the podman process
+        # environment and pass --env HF_TOKEN with no inline value, so it
+        # never appears in `ps` or /proc/<pid>/cmdline.
+        export HF_TOKEN="$(cat "$HOME/.config/hf/token")"
+        token_args=(-v "$HOME/.config/hf/token:/token:ro,z" --env HF_TOKEN)
     fi
     podman run --rm \
         -v /var/mnt/models:/models:z \
@@ -47,7 +57,11 @@ gufo-install host model_id:
     mkdir -p /var/mnt/models/gufo
     token_args=()
     if [ -f "$HOME/.config/hf/token" ]; then
-        token_args=(-v "$HOME/.config/hf/token:/token:ro,z" -e HF_TOKEN="$(cat "$HOME/.config/hf/token")")
+        # Keep the token out of argv: export it into the podman process
+        # environment and pass --env HF_TOKEN with no inline value, so it
+        # never appears in `ps` or /proc/<pid>/cmdline.
+        export HF_TOKEN="$(cat "$HOME/.config/hf/token")"
+        token_args=(-v "$HOME/.config/hf/token:/token:ro,z" --env HF_TOKEN)
     fi
     podman run --rm -it \
         --userns=keep-id:uid=1000,gid=1000 \

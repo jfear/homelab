@@ -95,7 +95,7 @@ dataripper), and `pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
 ```sh
 # once: renderer + vault access
 curl -sSfL https://github.com/mitsuhiko/minijinja/releases/latest/download/minijinja-cli-installer.sh | sh
-pass-cli login --pat "$PROTON_PASS_PERSONAL_ACCESS_TOKEN"
+pass-cli login   # interactive; never put an expanded --pat token on a command line
 
 # once: private values (addresses, MACs, disk ids; Proton Pass reference)
 cp inventory/inventory.toml.example secrets/inventory.toml
@@ -132,6 +132,16 @@ This repo is public. Never commit:
   `~/.config/hf/token` on ivy at first boot.
 - Built `.ign`, `.bu`, `install.env`, rendered quadlets, and `artifacts/`
   caches — all gitignored artifacts.
+- `.agent-work/` (agent plans, reviews, research notes) — ignored by the repo
+  `.gitignore`; some notes reference hardware details and must stay local.
 
 Fine to commit: public SSH keys, hardware model names, hostnames, kernel args,
 and the model names/flags — these make the repo reproducible.
+
+Before pushing to a new remote or making the repo public:
+
+- Run `git fsck --unreachable`. If anything sensitive is unreachable, prune it
+  with `git reflog expire --expire=now --all && git gc --prune=now`.
+- Keep the `LICENSE` (MIT) and this rules section up to date.
+
+This project is MIT licensed — see `LICENSE`.
