@@ -84,9 +84,12 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 - Gufo state (`--cache-disk`/digest cache) lives under
   `/var/home/core/.local/state/gufo`; DS4 KV cache under
   `/var/home/core/.cache/ds4-kv`; neither is in the repo.
-- GPU: `core` in `video`+`render` (Ignition), `/dev/kfd` + `/dev/dri` +
-  `GroupAdd=keep-groups` (rootless Podman/crun). Ignition also sets linger,
-  unlimited memlock, and `ttm.pages_limit=48236800` (184 GiB GTT).
+- GPU: `core` in `video`+`render` (Ignition oneshot copies the FCOS
+  `/usr/lib/group` definitions into `/etc/group` before `usermod`),
+  `/dev/kfd` + `/dev/dri` + `GroupAdd=keep-groups` (rootless Podman/crun), and
+  the SELinux `container_use_devices` boolean enabled by an Ignition boot unit.
+  Ignition also sets linger, unlimited memlock, and `ttm.pages_limit=48236800`
+  (184 GiB GTT).
 - LAN bind is rendered from `secrets/inventory.toml`; Gufo has no auth and a
   reverse proxy is deferred.
 

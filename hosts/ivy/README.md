@@ -26,8 +26,12 @@ is exclusive because it fills the machine.
   from the laptop, followed by kexec with `ivy.ign`; see
   `docs/runbooks/initial-install.md`.
 - Model dirs are created by Ignition: `ollama/ ds4/ gufo/ loom/`.
-- `core` is in groups `video` and `render`; GPU access comes from `/dev/kfd` +
-  `/dev/dri` with `GroupAdd=keep-groups` (rootless Podman/crun).
+- `core` is added to groups `video` and `render` by an Ignition oneshot that
+  copies the system-group definitions from `/usr/lib/group` into `/etc/group`
+  before running `usermod` (FCOS nss-altfiles workaround, coreos/butane#411).
+  GPU access comes from `/dev/kfd` + `/dev/dri` with `GroupAdd=keep-groups`
+  (rootless Podman/crun), with the SELinux `container_use_devices` boolean
+  enabled at boot by another Ignition oneshot before user sessions start.
 - Kernel args: `modprobe.blacklist=btusb`, `ttm.pages_limit=48236800`
   (184 GiB GTT on this 188 GiB `MemTotal`; `amdgpu.gttsize` is deprecated and
   omitted), `amd_iommu=off`.

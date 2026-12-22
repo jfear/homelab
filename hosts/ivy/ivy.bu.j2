@@ -173,3 +173,22 @@ systemd:
 
         [Install]
         WantedBy=multi-user.target
+    # SELinux denies rootless containers access to /dev/kfd unless the
+    # container_use_devices boolean is enabled. Set it on every boot before
+    # user sessions (and thus lingering user managers/quadlets) start. Runtime
+    # only is fine here: the unit runs each boot, so no policy store mutation.
+    - name: selinux-container-use-devices.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Allow containers to use devices (SELinux)
+        ConditionSecurity=selinux
+        Before=systemd-user-sessions.service
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/bin/setsebool container_use_devices true
+
+        [Install]
+        WantedBy=multi-user.target

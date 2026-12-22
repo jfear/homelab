@@ -28,7 +28,9 @@ First install of a blank machine is separate: see
   is separate and Ignition reuses it (`wipe_table: false`,
   `wipe_filesystem: false`), but verify preservation rather than trusting it.
   The current ivy Ignition also applies boot-time changes the live host does
-  not have yet: `core` in `video`+`render`, `ttm.pages_limit=48236800`
+  not have yet: `core` in `video`+`render` (via a boot-time unit that copies
+  the FCOS system-group definitions into `/etc/group`), SELinux
+  `container_use_devices` enabled at boot, `ttm.pages_limit=48236800`
   (no deprecated `amdgpu.gttsize`), lingering user manager, unlimited memlock,
   Gufo state/quadlet directories, and the HF token at `~/.config/hf/token`.
   Official Gufo bundles live under `/var/mnt/models/gufo/<model-id>/` and the
@@ -94,6 +96,8 @@ It asserts on the host:
 - the baked service is active when `service` is supplied;
 - `BootCurrent` is a Fedora entry;
 - `command -v kexec` exists on the fresh install;
+- on ivy, `core` is in groups `video`+`render` and SELinux
+  `container_use_devices` is on;
 - `/etc/homelab/provisioning-stage` is **gone** (the general marker must not
   persist after the host-Ignition install).
 
@@ -146,8 +150,9 @@ non-production host before relying on kexec.
 3. `just reprovision ivy`
 4. Confirm `/var/mnt/models` survived (old cockpit and DS4 bundles plus official
    Gufo bundles), the system disk was the only install target, and boot-time
-   facts applied: hostname `ivy`, groups `video`+`render`, `ttm.pages_limit=48236800`,
-   linger, `ulimit -l unlimited`, `~/.config/hf/token`; run `just verify ivy`.
+   facts applied: hostname `ivy`, groups `video`+`render`, SELinux
+   `container_use_devices` on, `ttm.pages_limit=48236800`, linger,
+   `ulimit -l unlimited`, `~/.config/hf/token`; run `just verify ivy`.
 5. Pull the official Gufo image if not pre-pulled, `just sync ivy`, then smoke
    test `just serve ivy deepseek-v41` and the other models/pairs. Keep DS4 and
    old bundles until smoke tests pass; clean up old cockpit Gufo bundles later.

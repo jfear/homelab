@@ -443,6 +443,7 @@ reprovision host service="":
 # Post-reboot verification, usable independently of reprovision.
 # Checks hostname, failed units, baked service (if supplied), the current
 # Fedora boot entry, kexec-tools, and absence of the general marker file.
+# On ivy, also checks core's GPU groups and SELinux container_use_devices.
 [doc('verify a reprovisioned host (hostname, units, service, boot entry, kexec, marker)')]
 verify host service="":
     #!/usr/bin/env bash
@@ -475,6 +476,24 @@ verify host service="":
         echo "FAIL: failed systemd units:"
         printf '%s\n' "$failed"
         fail=1
+    fi
+
+    if [ "$expected_host" = "ivy" ]; then
+        groups=$(id -nG core)
+        for grp in video render; do
+            if printf '%s\n' "$groups" | tr ' ' '\n' | grep -qx "$grp"; then
+                echo "ok: core is in group $grp"
+            else
+                echo "FAIL: core is not in group $grp"
+                fail=1
+            fi
+        done
+        if getsebool container_use_devices 2>/dev/null | grep -q -- '--> on'; then
+            echo "ok: SELinux container_use_devices is on"
+        else
+            echo "FAIL: SELinux container_use_devices is not on"
+            fail=1
+        fi
     fi
 
     if [ -n "$svc" ]; then
