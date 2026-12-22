@@ -1,3 +1,6 @@
+# Agent work artifacts (plans, reviews, research) — keep untracked.
+.agent-work/
+
 *.ign
 *.bu
 hosts/*/install.env
