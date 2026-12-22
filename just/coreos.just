@@ -47,7 +47,7 @@ build host:
     fi
 
     if command -v butane >/dev/null; then
-        butane --output "$ign" "$bu"
+        butane -sp --output "$ign" "$bu"
     else
         podman run --rm \
             --volume "$PWD/hosts/{{host}}:/config:z" \

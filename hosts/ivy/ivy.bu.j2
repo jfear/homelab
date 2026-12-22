@@ -7,10 +7,9 @@ version: 1.7.0
 passwd:
   users:
     - name: core
-      # Existing FCOS groups; needed by Gufo/GPU and --group-add keep-groups.
-      groups:
-        - video
-        - render
+      # FCOS keeps video/render in /usr/lib/group (nss-altfiles), so Ignition's
+      # passwd.groups cannot add core to them (coreos/butane#411). A boot-time
+      # unit copies the definitions into /etc/group and runs usermod instead.
       ssh_authorized_keys:
 {% for key in defaults.ssh_keys %}
         - {{ key | tojson }}
@@ -39,6 +38,12 @@ storage:
         name: core
       mode: 0755
 {% endfor %}
+    - path: /var/home/core/.config
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
     # Hugging Face token directory, private to core.
     - path: /var/home/core/.config/hf
       user:
@@ -92,6 +97,22 @@ storage:
         name: core
       mode: 0700
   files:
+    - path: /usr/local/bin/add-core-gpu-groups
+      mode: 0755
+      contents:
+        inline: |
+          #!/bin/bash
+          set -euo pipefail
+
+          for group in render video; do
+              # Copy the definition into /etc/group only if it isn't already there
+              if ! grep -q "^${group}:" /etc/group; then
+                  grep "^${group}:" /usr/lib/group >> /etc/group
+              fi
+          done
+
+          usermod -aG render,video core
+
     - path: /etc/hostname
       mode: 0644
       contents:
@@ -134,3 +155,21 @@ kernel_arguments:
     # pages = 188425 * 256 = 48236800 (184 GiB GTT).
     - ttm.pages_limit=48236800
     - amd_iommu=off
+systemd:
+  units:
+    - name: add-core-gpu-groups.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Add core user to render and video groups
+        ConditionPathExists=!/var/lib/add-core-gpu-groups.done
+        Before=systemd-user-sessions.service
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/usr/local/bin/add-core-gpu-groups
+        ExecStart=/usr/bin/touch /var/lib/add-core-gpu-groups.done
+
+        [Install]
+        WantedBy=multi-user.target
