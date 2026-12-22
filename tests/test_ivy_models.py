@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/ivy_models.py — stdlib unittest, no third-party deps.
+
+Run with:  just test        (or: python3 -m unittest discover -s tests -v)
+
+The bulk of the suite runs against a synthetic registry fixture so the
+solo/pair/exclusive/budget rules are deterministic; a final smoke test exercises
+the real hosts/ivy/model-registry.json to catch drift in the committed config.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import ivy_models  # noqa: E402
+
+
+def _model(key, unit, port, *, exclusive=False, budget=40, cache=8,
+           ctx=262144, maxtok=32768):
+    container = unit.removesuffix(".service")
+    return {
+        "label": key,
+        "official_model_id": f"{key}-q2",
+        "unit": unit,
+        "container": container,
+        "quadlet": f"{container}.container.j2",
+        "port": port,
+        "served_model_name": key,
+        "exclusive": exclusive,
+        "budget_gib": budget,
+        "cache_ram_gib": cache,
+        "pi": {
+            "id": key, "name": key, "reasoning": True,
+            "contextWindow": ctx, "maxTokens": maxtok, "input": ["text"],
+        },
+    }
+
+
+def make_registry():
+    """Synthetic registry: one exclusive big model + three pairable small ones."""
+    return {
+        "schema": 1,
+        "provider": {
+            "id": "ivy", "name": "ivy", "api": "openai-completions",
+            "apiKey": "unused", "compat": {"thinkingFormat": "deepseek"},
+        },
+        "budget": {"usable_gib": 188, "reserve_gib": 12, "max_models": 2},
+        "runtime": {
+            "image": "ghcr.io/example/gufo-runtime@sha256:" + "a" * 64,
+            "version": "0.44.0",
+        },
+        "legacy": {
+            "stop_units": ["ds4.service", "gufo.service", "ollama.service"],
+            "aliases": {"ds4": "ds4.service"},
+        },
+        "models": {
+            "big": _model("big", "gufo-big.service", 18080,
+                          exclusive=True, budget=156, cache=0),
+            "small1": _model("small1", "gufo-small1.service", 18081),
+            "small2": _model("small2", "gufo-small2.service", 18082),
+            "small3": _model("small3", "gufo-small3.service", 18083),
+        },
+    }
+
+
+def run_cli(registry_path: Path, *argv):
+    """Invoke the real CLI (parser + command func); return (stdout, rc, stderr)."""
+    parser = ivy_models.build_parser()
+    args = parser.parse_args(["--registry", str(registry_path), *argv])
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = args.func(args)
+        return out.getvalue(), rc, err.getvalue()
+    except SystemExit as exc:  # fail() raises SystemExit with the exit code
+        return out.getvalue(), exc.code, err.getvalue()
+
+
+def _field(lines, kind, index):
+    return [l.split("\t")[index] for l in lines if l.startswith(kind + "\t")]
+
+
+class SyntheticRegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.reg = Path(self.td.name) / "registry.json"
+        self.reg.write_text(json.dumps(make_registry()))
+
+    def run_cli(self, *argv):
+        return run_cli(self.reg, *argv)
+
+    # ---- plan: managed models ----
+    def test_plan_managed_solo(self):
+        out, rc, _ = self.run_cli("plan", "--active", "small1")
+        self.assertEqual(rc, 0)
+        kinds = [l.split("\t")[0] for l in out.splitlines()]
+        self.assertIn("START", kinds)
+        self.assertIn("ENDPOINT", kinds)
+        self.assertIn("PI_ACTIVE", kinds)
+        self.assertNotIn("LEGACY", kinds)
+        self.assertEqual(_field(out.splitlines(), "START", 1), ["gufo-small1.service"])
+        ep = [l.split("\t") for l in out.splitlines() if l.startswith("ENDPOINT")][0]
+        self.assertEqual(ep[1:], ["small1", "18081"])
+        self.assertEqual(_field(out.splitlines(), "PI_ACTIVE", 1), ["small1"])
+
+    def test_plan_managed_pair(self):
+        out, rc, _ = self.run_cli("plan", "--active", "small1", "small2")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        self.assertEqual(sorted(_field(lines, "START", 1)),
+                         ["gufo-small1.service", "gufo-small2.service"])
+        self.assertEqual(len(_field(lines, "ENDPOINT", 1)), 2)
+        self.assertEqual(len(_field(lines, "PI_ACTIVE", 1)), 2)
+
+    def test_plan_exclusive_rejected(self):
+        _, rc, err = self.run_cli("plan", "--active", "big", "small1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("exclusive", err.lower())
+
+    def test_plan_max_models_rejected(self):
+        _, rc, err = self.run_cli("plan", "--active", "small1", "small2", "small3")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("2", err)  # message mentions the max_models cap
+
+    def test_plan_budget_rejected(self):
+        # two 156 GiB models blow the 188 GiB budget even though neither is
+        # exclusive-and-paired; use a fresh registry with a cheaper cap.
+        reg = make_registry()
+        reg["budget"]["usable_gib"] = 100
+        path = Path(self.td.name) / "tight.json"
+        path.write_text(json.dumps(reg))
+        _, rc, err = run_cli(path, "plan", "--active", "small1", "small2")
+        # small1+small2 = 40+8+40+8 = 96 + 12 reserve = 108 > 100 usable
+        self.assertNotEqual(rc, 0)
+        self.assertIn("budget", err.lower())
+
+    # ---- plan: legacy ----
+    def test_plan_legacy_ds4(self):
+        out, rc, _ = self.run_cli("plan", "--active", "ds4")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        kinds = [l.split("\t")[0] for l in lines]
+        self.assertIn("LEGACY", kinds)
+        self.assertNotIn("ENDPOINT", kinds)
+        self.assertNotIn("PI_ACTIVE", kinds)
+        self.assertEqual(_field(lines, "START", 1), ["ds4.service"])
+        stops = _field(lines, "STOP", 1)
+        self.assertNotIn("ds4.service", stops)      # target not stopped by itself
+        self.assertIn("gufo-big.service", stops)    # managed units are stopped
+        self.assertIn("ollama.service", stops)      # legacy stop units included
+
+    def test_plan_legacy_together_rejected(self):
+        _, rc, err = self.run_cli("plan", "--active", "ds4", "small1")
+        self.assertNotEqual(rc, 0)
+
+    def test_plan_unknown_and_repeat_rejected(self):
+        self.assertNotEqual(self.run_cli("plan", "--active", "nope")[1], 0)
+        self.assertNotEqual(self.run_cli("plan", "--active", "small1", "small1")[1], 0)
+
+    # ---- stop-list / unit / runtime-image / active-aliases ----
+    def test_stop_list(self):
+        out, rc, _ = self.run_cli("stop-list")
+        self.assertEqual(rc, 0)
+        units = out.splitlines()
+        self.assertEqual(len(units), len(set(units)), "stop-list must be deduped")
+        for expected in ("gufo-big.service", "gufo-small1.service",
+                         "ds4.service", "ollama.service", "gufo.service"):
+            self.assertIn(expected, units)
+
+    def test_unit_resolution(self):
+        cases = [("ds4", "ds4.service"),
+                 ("small1", "gufo-small1.service"),
+                 ("gufo-small1", "gufo-small1.service"),
+                 ("gufo-small1.service", "gufo-small1.service")]
+        for alias, expected in cases:
+            with self.subTest(alias=alias):
+                out, rc, _ = self.run_cli("unit", "--alias", alias)
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.strip(), expected)
+
+    def test_runtime_image(self):
+        out, rc, _ = self.run_cli("runtime-image")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.strip().startswith("ghcr.io/example/gufo-runtime@sha256:"))
+
+    def test_active_aliases_newline_delimited(self):
+        out, rc, _ = self.run_cli("active-aliases", "--units",
+                                  "gufo-small1.service", "gufo-big.service",
+                                  "ds4.service")
+        self.assertEqual(rc, 0)
+        # one alias per line; legacy ds4 has no registry model so is not mapped
+        self.assertEqual(sorted(out.splitlines()), ["big", "small1"])
+
+    def test_active_aliases_empty_when_no_match(self):
+        out, rc, _ = self.run_cli("active-aliases", "--units", "nonexistent.service")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), "")
+
+    # ---- render-pi ----
+    def _seed_models(self, extra_providers):
+        path = Path(self.td.name) / "models.json"
+        path.write_text(json.dumps({"providers": extra_providers}))
+        return path
+
+    def test_render_pi_writes_ivy_and_preserves_others(self):
+        other = {"name": "other", "baseUrl": "http://x/v1",
+                 "api": "openai-completions", "apiKey": "k", "models": []}
+        ds4 = {"name": "ivy-ds4", "baseUrl": "http://y/v1",
+               "api": "openai-completions", "apiKey": "unused", "models": []}
+        out_path = self._seed_models({"other": other, "ivy-ds4": ds4})
+        _, rc, _ = self.run_cli("render-pi", "--out", str(out_path),
+                                "--host", "10.0.0.1", "--active", "small1")
+        self.assertEqual(rc, 0)
+        prov = json.loads(out_path.read_text())["providers"]
+        self.assertEqual(set(prov), {"other", "ivy-ds4", "ivy"})
+        self.assertEqual(prov["ivy"]["models"][0]["baseUrl"], "http://10.0.0.1:18081/v1")
+        self.assertEqual(prov["ivy"]["models"][0]["contextWindow"], 262144)
+        self.assertEqual(prov["ivy"]["compat"], {"thinkingFormat": "deepseek"})
+
+    def test_render_pi_without_active_clears_only_ivy(self):
+        other = {"name": "other", "baseUrl": "http://x/v1",
+                 "api": "openai-completions", "apiKey": "k", "models": []}
+        out_path = self._seed_models({"ivy": {"models": []}, "other": other})
+        _, rc, _ = self.run_cli("render-pi", "--out", str(out_path), "--host", "10.0.0.1")
+        self.assertEqual(rc, 0)
+        prov = json.loads(out_path.read_text())["providers"]
+        self.assertNotIn("ivy", prov)
+        self.assertIn("other", prov)
+
+    def test_render_pi_creates_missing_file_and_parent(self):
+        out_path = Path(self.td.name) / "nested" / "dir" / "models.json"
+        _, rc, _ = self.run_cli("render-pi", "--out", str(out_path),
+                                "--host", "10.0.0.1", "--active", "small1")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out_path.exists())
+        # atomic write must not leave temp siblings behind
+        leftovers = [p for p in out_path.parent.iterdir()
+                     if p.name != "models.json" and p.name.startswith(".models.json.")]
+        self.assertEqual(leftovers, [])
+
+    def test_render_pi_dry_run_does_not_write(self):
+        out_path = Path(self.td.name) / "models.json"
+        stdout, rc, _ = self.run_cli("render-pi", "--out", str(out_path),
+                                     "--host", "10.0.0.1", "--active", "small1",
+                                     "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertFalse(out_path.exists())
+        self.assertIn("ivy", json.loads(stdout)["providers"])
+
+    def test_render_pi_drop_legacy_keeps_ds4(self):
+        out_path = self._seed_models({
+            "ivy-gufo": {"models": []},
+            "ivy-ds4": {"models": []},
+        })
+        _, rc, _ = self.run_cli("render-pi", "--out", str(out_path),
+                                "--host", "10.0.0.1", "--drop-legacy")
+        self.assertEqual(rc, 0)
+        prov = json.loads(out_path.read_text())["providers"]
+        self.assertNotIn("ivy-gufo", prov)
+        self.assertIn("ivy-ds4", prov)
+
+
+class RealRegistrySmokeTest(unittest.TestCase):
+    """Catch drift in the committed hosts/ivy/model-registry.json."""
+
+    def setUp(self):
+        self.reg = REPO_ROOT / "hosts" / "ivy" / "model-registry.json"
+        self.assertTrue(self.reg.exists(), f"missing {self.reg}")
+
+    def test_every_managed_alias_plans(self):
+        reg = json.loads(self.reg.read_text())
+        for key in reg["models"]:
+            with self.subTest(model=key):
+                _, rc, err = run_cli(self.reg, "plan", "--active", key)
+                self.assertEqual(rc, 0, f"{key}: {err}")
+
+    def test_legacy_ds4_plans_with_marker(self):
+        out, rc, _ = run_cli(self.reg, "plan", "--active", "ds4")
+        self.assertEqual(rc, 0)
+        self.assertIn("LEGACY", out)
+
+    def test_registry_quadlets_exist_and_match(self):
+        reg = json.loads(self.reg.read_text())
+        for key, model in reg["models"].items():
+            with self.subTest(model=key):
+                quadlet = REPO_ROOT / "hosts" / "ivy" / "quadlets" / "containers" / model["quadlet"]
+                self.assertTrue(quadlet.exists(), f"missing quadlet {quadlet}")
+
+
+if __name__ == "__main__":
+    unittest.main()
