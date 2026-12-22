@@ -55,16 +55,42 @@ serve host *models:
     done <<< "$plan"
 
     if [ -n "${stop_units[*]:-}" ]; then
-        ssh "core@${ip}" "systemctl --user stop ${stop_units[*]} 2>/dev/null || true"
+        # Stop each unit separately: a single `systemctl stop` transaction aborts
+        # entirely if any listed unit is not loaded (legacy units may be absent).
+        # Then verify every stop target is inactive before starting new models.
+        ssh "core@${ip}" "bash -s -- ${stop_units[*]}" <<'REMOTE'
+    set -euo pipefail
+    for unit in "$@"; do
+        systemctl --user stop "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in "$@"; do
+        if systemctl --user is-active --quiet "$unit"; then
+            echo "failed to stop $unit before starting target model" >&2
+            exit 1
+        fi
+    done
+    REMOTE
     fi
     ssh "core@${ip}" "systemctl --user start ${start_units[*]}"
     if [ -n "${endpoints[*]:-}" ]; then
-        ssh "core@${ip}" "bash -s -- ${endpoints[*]}" <<'REMOTE'
+        # Probe the LAN address, not 127.0.0.1: the quadlets publish on the
+        # host IP only (pasta binds host-ip:port), so loopback never listens.
+        # Retry while the model loads; READY_TIMEOUT caps the wait per port.
+        ssh "core@${ip}" "READY_TIMEOUT='${READY_TIMEOUT:-}' bash -s -- '$ip' ${endpoints[*]}" <<'REMOTE'
     set -euo pipefail
+    host_ip="$1"; shift
+    timeout_s="${READY_TIMEOUT:-900}"
     for p in "$@"; do
-        curl -fsS -m 5 "http://127.0.0.1:${p}/ready" >/dev/null
-        curl -fsS -m 10 "http://127.0.0.1:${p}/v1/models" >/dev/null
-        echo "ready: port $p"
+        deadline=$(( $(date +%s) + timeout_s ))
+        until curl -fsS -m 5 "http://${host_ip}:${p}/ready" >/dev/null 2>&1; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "port $p on $host_ip not ready after ${timeout_s}s" >&2
+                exit 1
+            fi
+            sleep 3
+        done
+        curl -fsS -m 10 "http://${host_ip}:${p}/v1/models" >/dev/null
+        echo "ready: $host_ip:$p"
     done
     REMOTE
     fi
@@ -87,7 +113,18 @@ unserve host:
     reg="hosts/{{host}}/model-registry.json"
     mapfile -t stop_units < <(python3 scripts/ivy_models.py --registry "$reg" stop-list)
     if [ -n "${stop_units[*]:-}" ]; then
-        ssh "core@${ip}" "systemctl --user stop ${stop_units[*]} 2>/dev/null || true"
+        ssh "core@${ip}" "bash -s -- ${stop_units[*]}" <<'REMOTE'
+    set -euo pipefail
+    for unit in "$@"; do
+        systemctl --user stop "$unit" >/dev/null 2>&1 || true
+    done
+    for unit in "$@"; do
+        if systemctl --user is-active --quiet "$unit"; then
+            echo "failed to stop $unit" >&2
+            exit 1
+        fi
+    done
+    REMOTE
     fi
     python3 scripts/ivy_models.py --registry "$reg" render-pi \
         --out "$HOME/.pi/agent/models.json" --host "$ip"
