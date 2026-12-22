@@ -18,6 +18,9 @@ build host:
         echo "  cp inventory/inventory.toml.example secrets/inventory.toml   # then fill it in"
         exit 1
     }
+    # Reject placeholders and malformed SSH keys before they can render into
+    # a real Ignition config.
+    python3 scripts/check_repo.py --inventory
 
     # Only hosts that reference the token go through the vault. pass-cli run
     # scrubs the PAT from the child env, and masks secrets on stdout — which is
@@ -86,6 +89,7 @@ build-general:
         echo "  cp inventory/inventory.toml.example secrets/inventory.toml   # then fill it in"
         exit 1
     }
+    python3 scripts/check_repo.py --inventory
     mkdir -p artifacts/general
     bu="artifacts/general/general.bu"
     ign="artifacts/general/general.ign"

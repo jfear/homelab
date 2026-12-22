@@ -81,11 +81,12 @@ anything, stops non-target units (including legacy DS4), and starts the
 targets. For managed Gufo models it waits for `/ready` and updates local
 `~/.pi/agent/models.json` (`providers.ivy`, active models only, per-model
 fixed `baseUrl`); the legacy `ds4` path is fire-and-forget (no `/ready` gate,
-no `providers.ivy` rewrite, `ivy-ds4` unchanged). Opening `/model` in pi
-reloads that file.
+never added to `providers.ivy`, `ivy-ds4` unchanged; any stale managed
+`providers.ivy` entry is cleared). Opening `/model` in pi reloads that file.
 
 Adding a model: install the official Gufo bundle with
-`just gufo-install ivy <model-id>` (or `just fetch` for other layouts), add its
+`just gufo-install ivy <model-id>` (or `just fetch` for other layouts once its
+HF CLI image is replaced; see `docs/runbooks/add-model.md`), add its
 entry to `hosts/ivy/model-registry.json`, create the quadlet, `just sync ivy`,
 and `just serve ivy <alias>`. See `docs/runbooks/add-model.md`.
 

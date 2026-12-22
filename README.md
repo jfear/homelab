@@ -113,10 +113,13 @@ just build ivy                                     # ivy.bu.j2 -> ivy.bu -> ivy.
 just validate ivy
 just build-general                                 # general Ignition for first install
 just sync ivy                                      # render + push quadlets
+just sync ivy --dry-run                            # preview quadlet changes
 just serve ivy deepseek-v41                        # solo Gufo DeepSeek Q2
 just serve ivy qwen38-flash qwen4                  # allowed pair (implementation + review)
-just serve ivy ds4                                 # legacy DS4 single unit
+just serve ivy ds4                                 # legacy DS4 single unit (fire-and-forget)
 just models-json ivy                              # refresh pi models.json from active units
+just test                                          # unit-test the registry helper
+just check                                         # static repo consistency checks
 ```
 
 `just ip <host>`, `just mac <host>`, and `just disk <host> system|models` print

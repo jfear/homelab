@@ -3,7 +3,7 @@
 # --delete makes the remote directory repo-managed: anything not rendered is
 # removed. LAN binds come from the rendered units, so nothing is substituted on
 # the host afterwards.
-# Render <host>/quadlets/*.container.j2, push to ~/.config/containers/systemd, reload.
+# Render quadlets to ~/.config/containers/systemd and reload (--dry-run previews).
 sync host dry_run="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -28,7 +28,7 @@ sync host dry_run="0":
     # (minijinja --strict catches missing vars; this catches stray literals).
     python3 scripts/check_repo.py --rendered "$stage"
 
-    if [ "{{dry_run}}" = "1" ]; then
+    if [ "{{dry_run}}" = "1" ] || [ "{{dry_run}}" = "--dry-run" ]; then
         echo "dry run — changes that would be pushed to {{host}}:"
         rsync -avz --delete --dry-run --exclude=.gitkeep "$stage/" "core@${ip}:.config/containers/systemd/"
         exit 0
@@ -66,8 +66,8 @@ serve host *models:
     done <<< "$plan"
 
     if [ "$legacy_serving" = 1 ]; then
-        echo "note: legacy DS4 is fire-and-forget — no /ready gate and" >&2
-        echo "      providers.ivy is not rewritten; the ivy-ds4 provider stays as-is." >&2
+        echo "note: legacy DS4 is fire-and-forget — no /ready gate." >&2
+        echo "      Any managed providers.ivy entry is cleared; ivy-ds4 stays as-is." >&2
     fi
 
     if [ -n "${stop_units[*]:-}" ]; then

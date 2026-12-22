@@ -187,7 +187,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
             print(f"STOP\t{unit}")
         print(f"START\t{target_unit}")
         # Signal the legacy fire-and-forget path so callers can warn that there
-        # is no /ready gate and providers.ivy is not rewritten for legacy units.
+        # is no /ready gate and legacy units are never added to providers.ivy.
         print(f"LEGACY\t{target_unit}")
         return 0
 

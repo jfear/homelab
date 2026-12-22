@@ -6,7 +6,9 @@ runners, databases, big compile jobs. Wake it when needed.
 ## Conventions
 
 - `just wake dataripper` (Wake-on-LAN; MAC lives in gitignored
-  `secrets/inventory.toml`), `just off dataripper` to shut down.
+  `secrets/inventory.toml`). Add `--wait` to block until SSH answers
+  (`WAKE_TIMEOUT`, default 120 s). `just off dataripper` asks for confirmation
+  on the terminal; set `YES=1` in scripts.
 - OS is TBD. Nothing here should be expected to survive a reboot: this host is
   disposable/burst by design. Long-lived data belongs on toot or ivy.
 

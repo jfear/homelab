@@ -79,7 +79,8 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
   units, and starts targets. Managed Gufo targets block on `/ready` and
   regenerate the active-only `providers.ivy` entry in local
   `~/.pi/agent/models.json`; the legacy `ds4` target is fire-and-forget (no
-  `/ready` gate, no `providers.ivy` rewrite). `just unserve ivy` unloads;
+  `/ready` gate, never added to `providers.ivy`; `ivy-ds4` stays unchanged
+  and any stale managed `providers.ivy` entry is cleared). `just unserve ivy` unloads;
   `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
 - DeepSeek V4.1 Flash Q2 (`deepseek41-q2`) is exclusive; at most two other text
   models run together within the registry budget. Official weights are installed
@@ -113,7 +114,9 @@ To bump one: resolve the tag's current multi-arch index digest (registry API,
 runtime digest is tracked in `hosts/ivy/model-registry.json` (`runtime.image`,
 with `runtime.fallback_image`) and mirrored in the Gufo quadlets' `Image=`
 lines. The ollama example quadlet still names a since-removed image; replace it
-before use.
+before use. Likewise `just/models.just` still names the removed
+`docker.io/crazymax/hf-cli` image, so `just fetch` cannot pull until that image
+is replaced; the token handling is already argv-safe.
 
 ## Private values (never in git)
 

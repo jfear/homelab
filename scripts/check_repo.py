@@ -5,10 +5,10 @@ No secrets and no network are required. Validates:
 
   1. hosts/ivy/model-registry.json <-> quadlet agreement: the quadlet file
      exists, its stem matches the registry `unit`, `ContainerName=` matches
-     `container`, `PublishPort=` exposes the registry `port`, and
-     `pi.contextWindow` equals the quadlet `--context`. (`pi.maxTokens` is a
-     client-side cap and is only sanity-checked, not compared to `--max-tokens`,
-     which the server may set to -1/unlimited.)
+     `container`, `PublishPort=` and Exec `--port` expose the registry `port`,
+     and `pi.contextWindow` equals the quadlet `--context`. A positive quadlet
+     `--max-tokens` must equal `pi.maxTokens`; `--max-tokens -1`/unlimited is
+     allowed because `pi.maxTokens` is a client-side cap.
   2. inventory/inventory.toml.example is well-formed TOML with the expected
      shape; and when secrets/inventory.toml exists it carries no `replace-me`
      placeholders and its SSH public keys are well-formed (the I-5
@@ -95,6 +95,11 @@ def check_registry_quadlets() -> None:
             error(f"{key}: {quadlet_name}: no PublishPort=")
         elif f":{port}:" not in " ".join(pub_lines):
             error(f"{key}: registry port {port} not exposed in {quadlet_name} PublishPort")
+        exec_port = re.search(r"--port\s+(\d+)", text)
+        if not exec_port:
+            error(f"{key}: {quadlet_name}: no --port in Exec")
+        elif port is not None and int(exec_port.group(1)) != int(port):
+            error(f"{key}: registry port {port} != quadlet --port {exec_port.group(1)}")
 
         pi = model.get("pi", {})
         ctx = re.search(r"--context\s+(\d+)", text)
@@ -107,6 +112,12 @@ def check_registry_quadlets() -> None:
         mt = pi.get("maxTokens")
         if not isinstance(mt, int) or mt <= 0:
             error(f"{key}: pi.maxTokens must be a positive int (got {mt!r})")
+        else:
+            exec_mt = re.search(r"--max-tokens\s+(-?\d+)", text)
+            if exec_mt:
+                server_mt = int(exec_mt.group(1))
+                if server_mt > 0 and server_mt != mt:
+                    error(f"{key}: pi.maxTokens {mt} != quadlet --max-tokens {server_mt}")
 
     ok(f"registry<->quadlets: {len(models)} model(s) checked")
 
@@ -204,7 +215,7 @@ def check_rendered(render_root: Path | None = None) -> None:
             text = path.read_text(errors="replace")
         except OSError:
             continue
-        if re.search(r"\{\{|\{%|\}\}|%}", text):
+        if re.search(r"\{\{|\{%|\{#|\}\}|%\}|#\}", text):
             try:
                 bad.append(str(path.relative_to(REPO_ROOT)))
             except ValueError:
@@ -251,36 +262,42 @@ def check_secret_argv() -> None:
         ok(f"just recipes: no inline HF_TOKEN= argv passing ({len(just_files)} file(s))")
 
 
+def finish(ok_message: str) -> int:
+    if ERRORS:
+        print(f"\nFAIL: {len(ERRORS)} problem(s):", file=sys.stderr)
+        for e in ERRORS:
+            print(f"  - {e}", file=sys.stderr)
+        return 1
+    print(ok_message)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="check_repo.py", description=__doc__)
     ap.add_argument("--rendered", type=Path, metavar="DIR",
                     help="check only this rendered-quadlet dir for unresolved "
                          "Jinja markers, then exit (used by `just sync`)")
+    ap.add_argument("--inventory", action="store_true",
+                    help="check only inventory example/real secrets for "
+                         "placeholders and malformed SSH keys, then exit "
+                         "(used by real Ignition builds)")
     args = ap.parse_args(argv)
 
     if args.rendered is not None:
         check_rendered(args.rendered)
-        if ERRORS:
-            print(f"\nFAIL: {len(ERRORS)} problem(s):", file=sys.stderr)
-            for e in ERRORS:
-                print(f"  - {e}", file=sys.stderr)
-            return 1
-        print(f"PASS: no unresolved Jinja markers in {args.rendered}")
-        return 0
+        return finish(f"PASS: no unresolved Jinja markers in {args.rendered}")
+
+    if args.inventory:
+        check_inventory()
+        return finish("PASS: inventory checks clean")
 
     print("check_repo: static consistency checks")
     check_registry_quadlets()
     check_inventory()
     check_rendered()
     check_secret_argv()
-    if ERRORS:
-        print(f"\nFAIL: {len(ERRORS)} problem(s):", file=sys.stderr)
-        for e in ERRORS:
-            print(f"  - {e}", file=sys.stderr)
-        return 1
-    print("\nPASS: all checks clean")
-    return 0
+    return finish("\nPASS: all checks clean")
 
 
 if __name__ == "__main__":

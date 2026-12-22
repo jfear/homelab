@@ -31,9 +31,10 @@ the other legacy stop units) and starts the targets.
 For **managed Gufo models**, `systemctl --user start` blocks until `/ready`
 through `Notify=healthy`; `just serve` then checks `/ready` and `/v1/models`
 and rewrites local `~/.pi/agent/models.json` (`providers.ivy`, active managed
-models only). The legacy **`ds4`** path is fire-and-forget: no `/ready` gate
-and no `providers.ivy` rewrite, so the existing `ivy-ds4` provider stays
-available and unchanged.
+models only). The legacy **`ds4`** path is fire-and-forget: no `/ready` gate,
+it is never added to `providers.ivy`, and the existing `ivy-ds4` provider stays
+available and unchanged. Any stale managed `providers.ivy` entry is cleared
+when switching to legacy DS4.
 
 Notes:
 

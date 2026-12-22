@@ -1,6 +1,6 @@
 # Power management for hosts that are not always on (dataripper).
 
-# Wake a host with Wake-on-LAN; wait=1 blocks until it accepts ssh (WAKE_TIMEOUT secs).
+# Wake a host with Wake-on-LAN (--wait blocks until SSH; WAKE_TIMEOUT secs).
 wake host wait="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -8,7 +8,7 @@ wake host wait="0":
     [ -n "$mac" ] || { echo "set hosts.{{host}}.wol_mac in secrets/inventory.toml"; exit 1; }
     wakeonlan "$mac"
     echo "sent Wake-on-LAN to {{host}} ($mac)"
-    if [ "{{wait}}" = "1" ]; then
+    if [ "{{wait}}" = "1" ] || [ "{{wait}}" = "--wait" ]; then
         ip=$(just ip "{{host}}")
         [ -n "$ip" ] || { echo "set hosts.{{host}}.ip in secrets/inventory.toml"; exit 1; }
         timeout_s="${WAKE_TIMEOUT:-120}"

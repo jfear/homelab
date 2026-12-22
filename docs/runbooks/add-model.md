@@ -30,6 +30,11 @@ just fetch <org/repo> <dir> <file.gguf>     # one file
 `~/.config/hf/token` as `/token` when present. Without a token, public repos
 still work.
 
+> **Currently unavailable:** `just/models.just` still references
+> `docker.io/crazymax/hf-cli:latest`, which no longer exists on Docker Hub.
+> Replace it with a pinned image/runner before relying on `just fetch`; the
+> token handling is already argv-safe, and `gufo-install` is unaffected.
+
 ## 2. Register the model and create the quadlet
 
 For a Gufo model, add an entry to `hosts/ivy/model-registry.json` (`models`):
