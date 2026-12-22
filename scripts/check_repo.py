@@ -15,6 +15,11 @@ No secrets and no network are required. Validates:
      placeholder-key footgun).
   3. rendered quadlets under artifacts/render/ contain no unresolved Jinja
      markers (skipped when artifacts/ is absent).
+  4. just recipes never pass the HF token inline in a container flag
+     (`--env HF_TOKEN=...` / `-e HF_TOKEN=...`), which would put it in
+     process argv (visible via `ps` and /proc/<pid>/cmdline). The safe form
+     is exporting the value into the podman process environment and passing
+     `--env HF_TOKEN` with no inline value (S-3 regression guard).
 
 Exit code 0 = clean, 1 = one or more failures.
 """
@@ -211,6 +216,41 @@ def check_rendered(render_root: Path | None = None) -> None:
         ok("rendered quadlets: no unresolved Jinja markers")
 
 
+# ---------- 4. secrets never in argv ----------
+
+# Matches a container env flag carrying an inline value for a secret-looking
+# variable. `--env HF_TOKEN` / `-e HF_TOKEN` (no `=`) is the safe form and is
+# not matched. Extend the variable list if other secrets enter argv-land.
+SECRET_ARGV_RE = re.compile(r"(?:--env[ =]|-e[ =]?)HF_TOKEN=\S")
+
+
+def check_secret_argv() -> None:
+    just_files = sorted((REPO_ROOT / "just").glob("*.just"))
+    root_justfile = REPO_ROOT / "justfile"
+    if root_justfile.exists():
+        just_files.append(root_justfile)
+    bad: list[str] = []
+    for path in just_files:
+        try:
+            lines = path.read_text().splitlines()
+        except OSError as exc:
+            error(f"cannot read {path}: {exc}")
+            continue
+        for i, line in enumerate(lines, 1):
+            if SECRET_ARGV_RE.search(line):
+                try:
+                    rel = path.relative_to(REPO_ROOT)
+                except ValueError:
+                    rel = path
+                bad.append(f"{rel}:{i}: {line.strip()}")
+    if bad:
+        for b in bad:
+            error("HF token passed inline in argv (export it and pass "
+                  f"--env HF_TOKEN with no value): {b}")
+    else:
+        ok(f"just recipes: no inline HF_TOKEN= argv passing ({len(just_files)} file(s))")
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(prog="check_repo.py", description=__doc__)
@@ -233,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     check_registry_quadlets()
     check_inventory()
     check_rendered()
+    check_secret_argv()
     if ERRORS:
         print(f"\nFAIL: {len(ERRORS)} problem(s):", file=sys.stderr)
         for e in ERRORS:
