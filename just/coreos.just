@@ -22,6 +22,9 @@ build host:
     # Only hosts that reference the token go through the vault. pass-cli run
     # scrubs the PAT from the child env, and masks secrets on stdout — which is
     # why every render writes with --output instead of a shell redirect.
+    # Match the Proton Pass user units' filesystem key provider; the default
+    # kernel keyring is process-scoped and causes cross-context force-logouts.
+    export PROTON_PASS_KEY_PROVIDER="${PROTON_PASS_KEY_PROVIDER:-fs}"
     render=()
     env_flag=()
     if grep -q 'ENV\.HF_TOKEN' "$tpl"; then
