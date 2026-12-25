@@ -37,6 +37,7 @@ check-toolbox:
         butane --version
         ignition-validate --version
         coreos-installer --version
+        chezmoi --version
         wol --version
         zsh --version
     '

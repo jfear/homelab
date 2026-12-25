@@ -66,7 +66,7 @@ RUN dnf install -y \
         alsa-lib ffmpeg-free \
         butane ignition-validate coreos-installer \
         openssh-clients rsync curl tar unzip jq \
-        wol \
+        chezmoi wol \
         gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \
     && dnf clean all \
     && rm -rf /var/cache/dnf
