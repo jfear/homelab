@@ -50,6 +50,13 @@ ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c
 ARG ZELLIJ_VERSION=0.46.2
 ARG ZELLIJ_SHA256=f83936539c9045fe6766941b9247ed76d68dc779e34739cf3f0284a72874f796
 
+# Like zellij, starship is image-owned: the prompt must render in every
+# toolbox shell regardless of shared-$HOME bootstrap state (the zsh config
+# evals `starship init zsh` guarded by command presence).
+# The published .sha256 covers the tarball itself (single `starship` member).
+ARG STARSHIP_VERSION=1.28.1
+ARG STARSHIP_SHA256=e37c84a07c3ed34da273934c2474380ddac1f1c67a6593051e8a938b04e3e168
+
 # OpenSpec is installed by its official standalone installer (it verifies the
 # release SHA256SUMS itself); we pin the version and the install directory.
 ARG OPENSPEC_VERSION=v2.4.2
@@ -61,7 +68,7 @@ ARG OPENSPEC_VERSION=v2.4.2
 # ruff/ty/pytest are intentionally absent (project-local, not global).
 RUN dnf install -y \
         neovim just gh git fd-find bat zoxide du-dust duf eza \
-        ripgrep fzf hyperfine zsh \
+        ripgrep fzf hyperfine zsh shellcheck \
         python3 python3-pip nodejs nodejs-npm \
         alsa-lib ffmpeg-free \
         butane ignition-validate coreos-installer \
@@ -119,8 +126,16 @@ RUN set -eux; \
     tar -xzf /tmp/zellij.tar.gz -C /tmp zellij; \
     echo "${ZELLIJ_SHA256}  /tmp/zellij" | sha256sum -c -; \
     install -m 0755 /tmp/zellij /usr/local/bin/zellij; \
+    # starship (single binary in tarball; published .sha256 is the tarball hash)
+    curl -fsSL -o /tmp/starship.tar.gz \
+        "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-x86_64-unknown-linux-musl.tar.gz"; \
+    verify /tmp/starship.tar.gz "$STARSHIP_SHA256" \
+        "https://github.com/starship/starship/releases/download/v${STARSHIP_VERSION}/starship-x86_64-unknown-linux-musl.tar.gz.sha256"; \
+    tar -xzf /tmp/starship.tar.gz -C /tmp starship; \
+    install -m 0755 /tmp/starship /usr/local/bin/starship; \
     rm -f /tmp/pixi.tar.gz /tmp/uv.tar.gz /tmp/pixi /tmp/rustup-init \
-        /tmp/zellij.tar.gz /tmp/zellij.sha256sum /tmp/zellij; \
+        /tmp/zellij.tar.gz /tmp/zellij.sha256sum /tmp/zellij \
+        /tmp/starship.tar.gz /tmp/starship; \
     rm -rf /tmp/uv-x86_64-unknown-linux-musl
 
 # ---- OpenSpec via official standalone installer ----------------------------
@@ -145,6 +160,7 @@ RUN set -eux; \
     rustup-init --version; \
     openspec --version; \
     zellij --version; \
+    starship --version; \
     zsh --version; \
     # podman must NOT be present (host shim only)
     ! command -v podman

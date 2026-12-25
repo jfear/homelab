@@ -25,6 +25,7 @@ check-toolbox:
         rustup-init --version
         openspec --version
         zellij --version
+        starship --version
         git --version
         just --version
         rg --version
@@ -40,6 +41,7 @@ check-toolbox:
         chezmoi --version
         wol --version
         zsh --version
+        shellcheck --version
     '
 
 # Ship the devel toolbox image to a host over ssh (podman save | ssh podman

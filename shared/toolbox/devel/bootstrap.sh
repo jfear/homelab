@@ -38,6 +38,9 @@ CARGO_TOOLS=(
     "cargo-machete 0.10.1"
     "cargo-update 22.1.7"
     "worktrunk 0.85.1"
+    # Shell linting/LSP for pi-lens (shuck is the binary; shellcheck has no zsh
+    # mode, shuck parses zsh natively). Routing lives in ~/.pi-lens/config.json.
+    "shuck-cli 0.2.13"
     # Renders this repo's *.j2 templates (version pinned in the README too).
     "minijinja-cli 3.1.0"
 )
