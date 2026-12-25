@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Attach to the fixed devel zellij session on this host (dataripper flow).
+#
+# Intended as /usr/local/bin/dev on dataripper, deployed via Ignition once
+# hosts/dataripper/dataripper.bu.j2 exists; runnable by hand over ssh too.
+#
+# Flow: ensure the toolbox container exists, then attach to (or create) the
+# fixed session "dev". toolbox run uses podman exec, and the container's
+# init-container watch loop keeps it running, so the zellij server survives
+# ssh disconnects — but not a host reboot (dataripper is burst/disposable by
+# design). The pane shell is zsh via the zellij config (default_shell), which
+# lives in the dotfiles repo under ~/.config/zellij/; zsh is not installed on
+# the FCOS host itself.
+set -euo pipefail
+
+image="localhost/homelab-devel:latest"
+container="homelab-devel"
+session="dev"
+
+podman image exists "$image" \
+    || { echo "image $image missing — ship it from the laptop first: just push-image <host>" >&2; exit 1; }
+podman container exists "$container" \
+    || toolbox create -i "$image" "$container"
+exec toolbox run -c "$container" zellij attach --create "$session"

@@ -6,7 +6,7 @@ directory; units shared between hosts live in `shared/`.
 | Directory          | Hardware              | OS                          | Role                             | Always on |
 | ------------------ | --------------------- | --------------------------- | -------------------------------- | --------- |
 | `hosts/laptop/`     | laptop                | Fedora Atomic (COSMIC)      | my interface; dev toolboxes      | yes       |
-| `hosts/dataripper/` | desktop (powerful)    | TBD                         | burst/headless dev environment   | **no**    |
+| `hosts/dataripper/` | desktop (powerful)    | Fedora CoreOS               | burst/headless dev environment   | **no**    |
 | `hosts/toot/`       | Lenovo M720q          | Fedora CoreOS / uCoreOS     | network services                 | yes       |
 | `hosts/ivy/`        | Framework Strix Halo  | Fedora CoreOS               | AI inference only                | yes       |
 
@@ -16,18 +16,19 @@ directory; units shared between hosts live in `shared/`.
 .
 ├── minijinja.toml      # render config: strict, trim-blocks, no autoescape
 ├── justfile            # entry point; recipes live in just/
-├── just/               # inventory, coreos (butane→ignition, first-install, kexec reprovision), services, models, power
+├── just/               # inventory, coreos (butane→ignition, first-install, kexec reprovision), services, models, power, toolbox
 ├── scripts/            # ivy model-registry helper (alias/unit resolution, pi models.json render)
 ├── inventory/          # *.example files + query/ templates (committed)
 ├── secrets/            # inventory.toml + hf.env — real values (gitignored)
 ├── shared/
 │   ├── quadlets/       # units used by more than one host
-│   └── ignition/       # general.bu.j2: hostless Ignition for first install
+│   ├── ignition/       # general.bu.j2: hostless Ignition for first install
+│   └── toolbox/        # devel/ Containerfile + bootstrap.sh (shared dev image)
 ├── hosts/
 │   ├── ivy/            # AI inference: one quadlet per model, switched on demand
 │   ├── toot/           # always-on services
 │   ├── dataripper/     # burst dev environment (wake on demand)
-│   └── laptop/         # toolbox images for development
+│   └── laptop/         # dev interface; adopts the shared devel toolbox
 └── docs/               # architecture, runbooks
 ```
 
@@ -94,15 +95,16 @@ for every kexec run. Artifact caches live under gitignored `artifacts/`
 Requires on the laptop: `just`, `minijinja-cli` (renders the `*.j2` templates),
 `just` recipes use local or container tools for `butane`, `ignition-validate`,
 and `coreos-installer`, plus `podman` (build/validate/download/fetch run as
-containers when no local binary exists), `rsync`, `ssh`, `wakeonlan` (for
-dataripper), and `pass-cli` (Proton Pass; supplies ivy's Hugging Face token).
+containers when no local binary exists), `rsync`, `ssh`, `wol` (Fedora Wake-on-
+LAN tool, for dataripper), and `pass-cli` (Proton Pass; supplies ivy's Hugging
+Face token).
 
 ```sh
 # once: renderer + vault access
-# minijinja-cli: pin to a specific release (not `latest`); it is a short,
-# readable script — skim it before running. To bump, change the version below.
-curl -sSfL -o /tmp/minijinja-cli-installer.sh https://github.com/mitsuhiko/minijinja/releases/download/3.1.0/minijinja-cli-installer.sh
-sh /tmp/minijinja-cli-installer.sh
+# minijinja-cli (renders the *.j2 templates): pinned crate on crates.io;
+# `just bootstrap-toolbox` installs it (with the other user tools) into
+# shared ~/.cargo/bin via cargo, or install it manually with:
+#   cargo install --locked --version 3.1.0 minijinja-cli
 pass-cli login   # interactive; never put an expanded --pat token on a command line
 
 # once: private values (addresses, MACs, disk ids; Proton Pass reference)

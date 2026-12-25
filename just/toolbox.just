@@ -1,0 +1,69 @@
+# Development toolbox image (shared/toolbox/devel) and its user-state bootstrap.
+# The image is the default dev environment (plan: toolbox-first); per-user
+# state (rustup toolchain, cargo plugins, Pi, helpers) lives in shared $HOME
+# and is installed by shared/toolbox/devel/bootstrap.sh.
+
+# Build the shared devel toolbox image (digest-pinned fedora-toolbox base;
+# pinned release binaries are sha256-verified inside the Containerfile).
+[doc('build the shared devel toolbox image')]
+build-toolbox:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    podman build -t localhost/homelab-devel:latest shared/toolbox/devel
+
+# Smoke-check the built image: run every baked binary's version print in a
+# throwaway container. The Containerfile also smoke-checks at build time; this
+# re-checks the published image without creating a toolbox.
+[doc('smoke-check the devel toolbox image (run baked binaries)')]
+check-toolbox:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    podman run --rm localhost/homelab-devel:latest bash -ec '
+        pixi --version
+        uv --version
+        uvx --version
+        rustup-init --version
+        openspec --version
+        zellij --version
+        git --version
+        just --version
+        rg --version
+        fd --version
+        bat --version
+        jq --version
+        node --version
+        npm --version
+        python3 --version
+        butane --version
+        ignition-validate --version
+        coreos-installer --version
+        wol --version
+        zsh --version
+    '
+
+# Ship the devel toolbox image to a host over ssh (podman save | ssh podman
+# load). Internal-only distribution for now: no registry. The image lands on
+# the target under the same tag it was built with.
+[doc('ship the devel toolbox image to <host> over ssh (no registry)')]
+push-image host:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image="localhost/homelab-devel:latest"
+    podman image exists "$image" \
+        || { echo "image $image missing — run 'just build-toolbox' first"; exit 1; }
+    ip=$(just ip "{{host}}")
+    podman save "$image" | ssh -o StrictHostKeyChecking=accept-new "core@$ip" podman load
+
+# Bootstrap user state inside the devel toolbox (idempotent; safe to re-run):
+# rustup toolchain + cargo plugins, Pi managed install, user-local helpers.
+# Creates the toolbox from the image on first run.
+[doc('bootstrap user state inside the devel toolbox (idempotent)')]
+bootstrap-toolbox:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    image="localhost/homelab-devel:latest"
+    podman image exists "$image" \
+        || { echo "image $image missing — run 'just build-toolbox' first"; exit 1; }
+    podman container exists homelab-devel \
+        || toolbox create -i "$image" homelab-devel
+    toolbox run -c homelab-devel bash "$PWD/shared/toolbox/devel/bootstrap.sh"

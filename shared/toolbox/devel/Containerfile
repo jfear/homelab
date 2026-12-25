@@ -1,0 +1,159 @@
+# General development toolbox image.
+#
+# This is the shared devel toolbox definition: it lives under shared/ so any
+# host (laptop today, dataripper later) can adopt it without laptop-specific
+# assumptions. Keep it portable — no host paths, no host MACs/secrets.
+#
+# Build:   just build-toolbox            (podman build -t localhost/homelab-devel:latest <this dir>)
+# Verify:  just check-toolbox            (smoke-check the installed binaries in the published image)
+#
+# Layering (see .agent-work/plans/toolbox-devel.md):
+#   1. image        — this file: dnf system packages + pinned official release
+#                     binaries in /usr/local/bin. No Rust toolchains, no podman,
+#                     no global ruff/ty/pytest.
+#   2. shared $HOME — bootstrap.sh: rustup toolchain, cargo plugins, Pi, helpers.
+#   3. project      — pixi.toml / pyproject.toml / Cargo.toml environments.
+#
+# Security model (plan "Security notes"):
+#   - Fedora RPMs are OpenPGP-signed; dnf verifies repo/package signatures.
+#   - Every pinned release binary below is downloaded and checked against its
+#     published .sha256 AND a digest pinned here, so a moved or swapped upstream
+#     artifact fails the build. cargo installs happen in bootstrap.sh and rely
+#     on crates.io checksums (--locked).
+
+# Base image: fedora-toolbox 45, pinned to the multi-arch index digest.
+# Bump deliberately: re-resolve the index digest, then re-run just test/check.
+# Resolved 2026-12-23 against registry.fedoraproject.org (manifest list for 45).
+FROM registry.fedoraproject.org/fedora-toolbox:45@sha256:00cbb80e52e2e45fb27cb8b5ef6188dbaa49a7a9707083b3cc24e5abdb9ad536
+
+# Use bash with strict mode for the download/verify steps.
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+# ---- Pinned official release binaries (x86_64 musl / gnu) ------------------
+# Each *_SHA256 is verified against BOTH the published upstream .sha256 and the
+# value pinned here. Bump a version => update its SHA256 and re-run just test/check.
+# NOTE: these pins are for x86_64, the laptop (and expected dataripper) arch.
+ARG PIXI_VERSION=0.87.0
+ARG PIXI_SHA256=8b101f60fcd7a3792e5788f92477f9e5d77ab7aa57f30ab25e244fbf7bac6aa7
+
+ARG UV_VERSION=0.14.0
+ARG UV_SHA256=faea6f7a44be208b108a0356a889cad02491e558920276c8622cf8c9d2caca08
+
+ARG RUSTUP_VERSION=1.29.4
+ARG RUSTUP_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+
+# zellij is image-owned (not a bootstrap cargo tool): the dataripper
+# ssh -> zellij attach flow must not depend on shared-$HOME state. Its
+# published .sha256sum covers the binary inside the tarball
+# (target/x86_64-unknown-linux-musl/release/zellij), so the pin below is
+# checked against the published file and the extracted binary against it.
+ARG ZELLIJ_VERSION=0.46.2
+ARG ZELLIJ_SHA256=f83936539c9045fe6766941b9247ed76d68dc779e34739cf3f0284a72874f796
+
+# OpenSpec is installed by its official standalone installer (it verifies the
+# release SHA256SUMS itself); we pin the version and the install directory.
+ARG OPENSPEC_VERSION=v2.4.2
+
+# ---- System packages (Fedora repos first) ----------------------------------
+# CLI tools the plan lists as "verified available in Fedora 45", plus the build
+# deps cargo needs for the bootstrap cargo-install step (cargo-update wants
+# cmake + OpenSSL headers). podman is intentionally absent (host shim only);
+# ruff/ty/pytest are intentionally absent (project-local, not global).
+RUN dnf install -y \
+        neovim just gh git fd-find bat zoxide du-dust duf eza \
+        ripgrep fzf hyperfine zsh \
+        python3 python3-pip nodejs nodejs-npm \
+        alsa-lib ffmpeg-free \
+        butane ignition-validate coreos-installer \
+        openssh-clients rsync curl tar unzip jq \
+        wol \
+        gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+
+# ---- Pinned official release binaries -> /usr/local/bin --------------------
+# Download each artifact, verify against its published .sha256 and the pinned
+# digest, then install. pixi and uv ship as tarballs; rustup-init is a single
+# binary. No Rust toolchain is baked here — bootstrap.sh runs rustup-init once
+# per user so toolchains live in shared $HOME (~/.rustup, ~/.cargo/bin).
+RUN set -eux; \
+    # verify <file> <expected-sha256> <published-sha256-url>
+    verify() { \
+        local f="$1" want="$2" url="$3" pub; \
+        pub="$(curl -fsSL "$url" | awk '{print $1}')"; \
+        [ "$pub" = "$want" ] || { echo "published checksum mismatch for $url: got $pub want $want" >&2; return 1; }; \
+        echo "${want}  ${f}" | sha256sum -c -; \
+    }; \
+    # pixi (single binary in tarball)
+    curl -fsSL -o /tmp/pixi.tar.gz \
+        "https://github.com/prefix-dev/pixi/releases/download/v${PIXI_VERSION}/pixi-x86_64-unknown-linux-musl.tar.gz"; \
+    verify /tmp/pixi.tar.gz "$PIXI_SHA256" \
+        "https://github.com/prefix-dev/pixi/releases/download/v${PIXI_VERSION}/pixi-x86_64-unknown-linux-musl.tar.gz.sha256"; \
+    tar -xzf /tmp/pixi.tar.gz -C /tmp pixi; \
+    install -m 0755 /tmp/pixi /usr/local/bin/pixi; \
+    # uv + uvx (both in tarball)
+    curl -fsSL -o /tmp/uv.tar.gz \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz"; \
+    verify /tmp/uv.tar.gz "$UV_SHA256" \
+        "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz.sha256"; \
+    tar -xzf /tmp/uv.tar.gz -C /tmp; \
+    install -m 0755 /tmp/uv-x86_64-unknown-linux-musl/uv /usr/local/bin/uv; \
+    install -m 0755 /tmp/uv-x86_64-unknown-linux-musl/uvx /usr/local/bin/uvx; \
+    # rustup-init (single binary; the .sha256 uses a "*./rustup-init" line)
+    curl -fsSL -o /tmp/rustup-init \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"; \
+    verify /tmp/rustup-init "$RUSTUP_SHA256" \
+        "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init.sha256"; \
+    install -m 0755 /tmp/rustup-init /usr/local/bin/rustup-init; \
+    # zellij: the published .sha256sum names the build-tree path
+    # (target/x86_64-unknown-linux-musl/release/zellij) while the tarball
+    # carries the binary at its root; verify the published file against the
+    # pin, extract, then check the binary against the same pinned hash.
+    curl -fsSL -o /tmp/zellij.tar.gz \
+        "https://github.com/zellij-org/zellij/releases/download/v${ZELLIJ_VERSION}/zellij-x86_64-unknown-linux-musl.tar.gz"; \
+    curl -fsSL -o /tmp/zellij.sha256sum \
+        "https://github.com/zellij-org/zellij/releases/download/v${ZELLIJ_VERSION}/zellij-x86_64-unknown-linux-musl.sha256sum"; \
+    pub="$(awk '{print $1}' /tmp/zellij.sha256sum)"; \
+    [ "$pub" = "$ZELLIJ_SHA256" ] \
+        || { echo "published checksum mismatch: got $pub want $ZELLIJ_SHA256" >&2; exit 1; }; \
+    tar -xzf /tmp/zellij.tar.gz -C /tmp zellij; \
+    echo "${ZELLIJ_SHA256}  /tmp/zellij" | sha256sum -c -; \
+    install -m 0755 /tmp/zellij /usr/local/bin/zellij; \
+    rm -f /tmp/pixi.tar.gz /tmp/uv.tar.gz /tmp/pixi /tmp/rustup-init \
+        /tmp/zellij.tar.gz /tmp/zellij.sha256sum /tmp/zellij; \
+    rm -rf /tmp/uv-x86_64-unknown-linux-musl
+
+# ---- OpenSpec via official standalone installer ----------------------------
+# The installer verifies the release SHA256SUMS; we pin version + dir. Standalone
+# binary needs no Node. npm-global is a fallback only and is NOT used here.
+RUN set -eux; \
+    curl -fsSL -o /tmp/openspec-install.sh https://openspec.dev/cli/install.sh; \
+    OPENSPEC_INSTALL_DIR=/usr/local/bin OPENSPEC_VERSION="${OPENSPEC_VERSION}" \
+        sh /tmp/openspec-install.sh; \
+    rm -f /tmp/openspec-install.sh
+
+# ---- Smoke checks ----------------------------------------------------------
+# Build-time smoke covers only what the build itself installs and could get
+# silently wrong: the pinned hand-installed binaries above, the zsh that the
+# toolbox shell story depends on, and the podman-absence policy guard.
+# dnf-managed packages are guaranteed by the dnf transaction; the full binary
+# list is re-checked against the published image by `just check-toolbox`.
+RUN set -eux; \
+    pixi --version; \
+    uv --version; \
+    uvx --version; \
+    rustup-init --version; \
+    openspec --version; \
+    zellij --version; \
+    zsh --version; \
+    # podman must NOT be present (host shim only)
+    ! command -v podman
+
+# Interactive default is zsh. Note: `toolbox create`/`enter` derive the login
+# shell from the HOST user's $SHELL (see getCurrentUserShell in
+# containers/toolbox; per-container shell support is open as
+# containers/toolbox#908), and the shell binary need not exist on the host —
+# toolbx only passes the string through. To get zsh without layering it on the
+# host, enter through a wrapper: SHELL=/bin/zsh toolbox enter <name>.
+# See hosts/laptop/README.md.
+CMD ["/bin/zsh"]

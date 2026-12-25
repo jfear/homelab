@@ -22,8 +22,9 @@ First install of a blank machine is separate: see
 - `hosts/<host>/install.env` is renderable from `install.env.j2` (`just build`
   renders it) and carries only `INSTALL_DEV` (the system disk).
 - `hosts.<host>.ip` and `hosts.<host>.disks.system` in
-  `secrets/inventory.toml`. For ivy, `hosts.ivy.disks.models` must also be set
-  so the safety gate can refuse it.
+  `secrets/inventory.toml`. For ivy, `hosts.ivy.disks.models` must also be set;
+  for toot/dataripper, `hosts.<host>.disks.data` must also be set, so the
+  safety gate can refuse those disks.
 - **ivy only:** back up `/var/mnt/models` before the first run. The models disk
   is separate and Ignition reuses it (`wipe_table: false`,
   `wipe_filesystem: false`), but verify preservation rather than trusting it.
@@ -35,6 +36,9 @@ First install of a blank machine is separate: see
   Gufo state/quadlet directories, and the HF token at `~/.config/hf/token`.
   Official Gufo bundles live under `/var/mnt/models/gufo/<model-id>/` and the
   legacy `/var/mnt/models/ds4` tree is kept for DS4-only models.
+- **toot:** `/var/mnt/data` is a separate SATA HDD reused across reprovisions
+  (`wipe_table: false`, `wipe_filesystem: false`); verify the data directory
+  survives after a reprovision.
 
 ## Recipe steps
 
@@ -47,8 +51,9 @@ just reprovision <host> [service]
 2. **Safety gate:** normalizes `INSTALL_DEV` and the inventory disk paths with
    `realpath -e` before comparing. It requires a match with
    `hosts.<host>.disks.system` when present and refuses a match with
-   `hosts.<host>.disks.models`. Both sides come from the inventory, so a stale
-   both-sides path passes equality; normalization catches aliases/symlinks.
+   `hosts.<host>.disks.models` or `hosts.<host>.disks.data`. Both sides come
+   from the inventory, so a stale both-sides path passes equality;
+   normalization catches aliases/symlinks.
 3. Runs `just build <host>`, `just validate <host>`, `just pxe-artifacts`, and
    `just kexec-initrd <host>`. `kexec-initrd` depends on `build` so it cannot
    use a missing or stale host `.ign`.
@@ -128,7 +133,8 @@ if you connect manually, run `ssh-keygen -R <host-ip>` first.
 - **Transfer interrupted:** `rsync --partial --no-compress` resumes; re-run the
   recipe (`kexec-initrd` is cached).
 - **Wrong `INSTALL_DEV`:** catastrophic. Never bypass the safety gate. On ivy,
-  the models-disk backup is mandatory before the first run.
+  the models-disk backup is mandatory before the first run; toot/dataripper
+  data disks are also protected by the inventory guard.
 - **Host is unbootable / SSH down:** kexec cannot help; use live USB.
 - **`kexec` missing on the fresh install:** `verify` fails; install `kexec-tools`
   or reprovision via live USB. The toot back-to-back run proves the fresh FCOS

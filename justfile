@@ -5,6 +5,7 @@ import 'just/coreos.just'
 import 'just/services.just'
 import 'just/models.just'
 import 'just/power.just'
+import 'just/toolbox.just'
 import 'just/checks.just'
 
 # Show the layout

@@ -5,9 +5,22 @@
 | Host | Hardware | OS | Always on | Role |
 |---|---|---|---|---|
 | laptop | laptop | Fedora Atomic (COSMIC) | yes | interface, toolboxes, `just` driver |
-| dataripper | desktop | TBD | no | burst dev environment (WoL) |
+| dataripper | desktop | Fedora CoreOS | no | burst dev environment (WoL) |
 | toot | Lenovo M720q | Fedora CoreOS / uCoreOS | yes | network services |
 | ivy | Framework Strix Halo | Fedora CoreOS | yes | AI inference only |
+
+## Persistent storage
+
+- **toot** — 2 TB SATA HDD, partition `data`, ext4 label `data`, mounted at
+  `/var/mnt/data` (`with_mount_unit: true`). `toot.bu.j2` sets
+  `wipe_table: false` and `wipe_filesystem: false`, so reprovisioning reuses
+  it. Service configuration/data belongs under this mount (for example
+  `/var/mnt/data/uptime-kuma`, `/var/mnt/data/technitium`). The reprovision
+  safety gate refuses `disks.data` as an install target.
+- **ivy** — 2 TB NVMe `models`, XFS, mounted at `/var/mnt/models`; see the AI
+  model lifecycle below.
+- **dataripper** — second NVMe (`data`), ext4 `core-home`, mounted at
+  `/var/home/core`; see `hosts/dataripper/README.md`.
 
 ## Two delivery channels
 
@@ -104,9 +117,10 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 External images are pinned by digest (`image:tag@sha256:...`) so builds are
 reproducible and a moved tag cannot silently change what runs. Pinned refs live
 in `hosts/ivy/quadlets/containers/*.container.j2` (Gufo runtime, legacy DS4),
-`hosts/laptop/toolbox/devel/Containerfile` (Fedora base), `hosts/toot/toot.bu.j2`
-(uptime-kuma), and `just/coreos.just` (butane / ignition-validate /
-coreos-installer fallbacks used when no local binary exists).
+`shared/toolbox/devel/Containerfile` (fedora-toolbox base + pinned release
+binaries), `hosts/toot/toot.bu.j2` (uptime-kuma), and `just/coreos.just`
+(butane / ignition-validate / coreos-installer fallbacks used when no local
+binary exists).
 
 To bump one: resolve the tag's current multi-arch index digest (registry API,
 `skopeo inspect`, or `podman pull` then inspect the image), replace the
@@ -140,7 +154,8 @@ producing an empty string. Nothing is substituted on the host after `rsync`.
 1. `mkdir hosts/<host>` with a README describing hardware/OS/role.
 2. If CoreOS: `<host>.bu.j2` + `install.env.j2` (for `INSTALL_DEV`) +
    `quadlets/`; else just `quadlets/`.
-3. Add the host's `ip` (plus `wol_mac` / `disks.system` / `disks.models` where
-   relevant) to `inventory/inventory.toml.example` and `secrets/inventory.toml`.
+3. Add the host's `ip` (plus `wol_mac` / `disks.system` / `disks.models` /
+   `disks.data` where relevant) to `inventory/inventory.toml.example` and
+   `secrets/inventory.toml`.
 4. `just build/validate/sync` as applicable; first install with the general
    Ignition, then `just reprovision <host>`.

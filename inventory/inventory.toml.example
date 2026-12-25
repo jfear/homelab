@@ -29,9 +29,24 @@ system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
 ip = "toot.example.lan"
 
 [hosts.toot.disks]
+# System disk, rendered as INSTALL_DEV and used by kexec reprovisioning.
 system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
+# SATA data disk: one GPT partition `data`, ext4 label `data`, mounted at
+# /var/mnt/data and reused (never wiped) on later reprovisions.
+data = "/dev/disk/by-id/ata-<data-disk-model>_<data-disk-serial>"
 
 [hosts.dataripper]
 ip = "dataripper.example.lan"
 # Wake-on-LAN MAC; dataripper is the only host that is not always on.
 wol_mac = "aa:bb:cc:dd:ee:ff"
+
+[hosts.dataripper.disks]
+# System disk (Fedora CoreOS install target; rendered as INSTALL_DEV).
+system = "/dev/disk/by-id/nvme-<system-disk-model>_<system-disk-serial>_1"
+# Second NVMe (d1): persistent core home. One GPT partition `core-home`,
+# ext4 label `core-home`, mounted at /var/home/core and reused (never wiped)
+# on later reprovisions.
+data = "/dev/disk/by-id/nvme-<data-disk-model>_<data-disk-serial>_1"
+# Two blank 4 TB SATA HDDs (d2/d3), not touched by dataripper.bu.j2 yet.
+storage1 = "/dev/disk/by-id/ata-<hdd-model>_<hdd-serial-1>"
+storage2 = "/dev/disk/by-id/ata-<hdd-model>_<hdd-serial-2>"

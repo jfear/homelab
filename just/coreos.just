@@ -280,7 +280,7 @@ kexec-initrd host: (build host)
 #
 # Safety gate: INSTALL_DEV and the inventory paths are normalized with
 # `realpath -e` before comparing; INSTALL_DEV must match disks.system when
-# present and must never resolve to disks.models.
+# present and must never resolve to protected disks (disks.models, disks.data).
 #
 # The general marker file is deliberately absent from this host-specific
 # install; verify asserts it is gone.
@@ -315,11 +315,12 @@ reprovision host service="":
     # target host (the by-id paths only resolve there) before comparing.
     sys_inv=$(just disk "{{host}}" system)
     models_inv=$(just disk "{{host}}" models)
+    data_inv=$(just disk "{{host}}" data)
     echo "safety gate on {{host}} ($ip)..."
     ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new \
-        core@"$ip" "bash -s -- '$INSTALL_DEV' '$sys_inv' '$models_inv'" <<'REMOTE'
+        core@"$ip" "bash -s -- '$INSTALL_DEV' '$sys_inv' '$models_inv' '$data_inv'" <<'REMOTE'
     set -euo pipefail
-    dev="$1"; sys="$2"; models="$3"
+    dev="$1"; sys="$2"; models="$3"; data="$4"
     dev_real=$(realpath -e "$dev") \
         || { echo "safety gate: INSTALL_DEV '$dev' does not resolve on host"; exit 1; }
     if [ -n "$sys" ]; then
@@ -334,7 +335,13 @@ reprovision host service="":
         [ "$dev_real" != "$models_real" ] \
             || { echo "safety gate: INSTALL_DEV '$dev' resolves to the models disk '$models' ($models_real) — refusing"; exit 1; }
     fi
-    echo "safety gate: INSTALL_DEV $dev -> $dev_real (not the models disk)"
+    if [ -n "$data" ]; then
+        data_real=$(realpath -e "$data") \
+            || { echo "safety gate: inventory data disk '$data' does not resolve on host"; exit 1; }
+        [ "$dev_real" != "$data_real" ] \
+            || { echo "safety gate: INSTALL_DEV '$dev' resolves to the data disk '$data' ($data_real) — refusing"; exit 1; }
+    fi
+    echo "safety gate: INSTALL_DEV $dev -> $dev_real (not a protected data disk)"
     REMOTE
 
     # 2. Build + validate the host Ignition, then the live initrd.

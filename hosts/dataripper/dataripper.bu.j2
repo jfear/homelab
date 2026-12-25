@@ -1,0 +1,75 @@
+# Rendered by `just build dataripper` into hosts/dataripper/dataripper.bu (gitignored artifact).
+# dataripper — burst dev desktop (Fedora CoreOS, not always on).
+# Private values come from secrets/inventory.toml.
+# Host Ignition: hostname, SSH keys, persistent home on d1, rootless quadlet
+# dirs, and the `dev` zellij wrapper. d2/d3 remain untouched for now.
+variant: fcos
+version: 1.7.0
+{% set h = hosts[host] %}
+passwd:
+  users:
+    - name: core
+      ssh_authorized_keys:
+{% for key in defaults.ssh_keys %}
+        - {{ key | tojson }}
+{% endfor %}
+storage:
+  disks:
+    # d1: persistent home NVMe. Partition/filesystem were created once; wipe
+    # flags stay false so later reprovisions verify and reuse them, never wipe.
+    - device: {{ h.disks.data | tojson }}
+      wipe_table: false
+      partitions:
+        - number: 1
+          label: core-home
+  filesystems:
+    - device: /dev/disk/by-partlabel/core-home
+      path: /var/home/core
+      format: ext4
+      label: core-home
+      options:
+        - -m
+        - "1"
+      wipe_filesystem: false
+      with_mount_unit: true
+  directories:
+    # Persistent home mountpoint. Set ownership/mode explicitly in case the
+    # mountpoint directory already existed on the ephemeral system disk.
+    - path: /var/home/core
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0700
+    - path: /var/home/core/.config
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    # Rootless quadlet directory (just sync also mkdir -p's this remotely).
+    - path: /var/home/core/.config/containers
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/home/core/.config/containers/systemd
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+  files:
+    - path: /etc/hostname
+      mode: 0644
+      contents:
+        inline: {{ host | tojson }}
+    # SSH -> zellij wrapper for the devel toolbox; source lives in
+    # shared/toolbox/devel/dev so both hosts use the same script.
+    - path: /usr/local/bin/dev
+      mode: 0755
+      contents:
+        inline: |
+{% set dev_script %}{% include "../../shared/toolbox/devel/dev" %}{% endset %}
+          {{ dev_script | trim | indent(10) }}

@@ -6,7 +6,9 @@ wake host wait="0":
     set -euo pipefail
     mac=$(just mac "{{host}}")
     [ -n "$mac" ] || { echo "set hosts.{{host}}.wol_mac in secrets/inventory.toml"; exit 1; }
-    wakeonlan "$mac"
+    # Fedora's wol (wake-on-lan 0.7.x) defaults to UDP port 40000; port 9 keeps
+    # parity with the previous PyPI wakeonlan behavior (standard WoL port).
+    wol --port=9 "$mac"
     echo "sent Wake-on-LAN to {{host}} ($mac)"
     if [ "{{wait}}" = "1" ] || [ "{{wait}}" = "--wait" ]; then
         ip=$(just ip "{{host}}")

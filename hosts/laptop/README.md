@@ -23,13 +23,40 @@ See `docs/runbooks/initial-install.md` and `docs/runbooks/reprovisioning.md`.
 
 ## Toolboxes
 
-`toolbox/devel/Containerfile` builds the general dev image:
+The general dev image is **shared**, not laptop-specific: its definition lives
+in `shared/toolbox/devel/` (Containerfile + `bootstrap.sh`) so dataripper can
+adopt it later without host-specific assumptions. Build, smoke-check, and
+bootstrap it with the `just` recipes:
 
 ```sh
-podman build -t homelab-devel hosts/laptop/toolbox/devel
-toolbox create -i localhost/homelab-devel:latest homelab-devel
+just build-toolbox        # podman build -t localhost/homelab-devel:latest shared/toolbox/devel
+just check-toolbox        # smoke-check the baked binaries in a throwaway container
+just bootstrap-toolbox    # create the toolbox + install per-user state (idempotent)
 toolbox enter homelab-devel
 ```
 
-Add more under `toolbox/<name>/` as needed (e.g. a ROCm-less `rust/` or
+The image owns system packages and pinned release binaries in `/usr/local/bin`
+(pixi, uv/uvx, rustup-init, openspec); `bootstrap.sh` owns the per-user state
+in shared `$HOME` (rustup toolchain, cargo plugins, Pi, helpers). See
+`.agent-work/plans/toolbox-devel.md` for the layering model.
+
+### Shell: zsh in the toolbox, not on the host
+
+The image ships `zsh`. Note how Toolbx picks the shell: `toolbox create` and
+`toolbox enter` read the *host* user's `$SHELL` (falling back to `getent
+passwd`) and run that shell inside the container (see `getCurrentUserShell`
+in containers/toolbox; per-container shell support is an open feature request,
+containers/toolbox#908). The shell binary does **not** need to exist on the
+host — toolbx only passes the string through — so zsh can live in the image
+alone if you enter through a wrapper:
+
+```sh
+SHELL=/bin/zsh toolbox enter homelab-devel   # or alias it in your dotfiles
+```
+
+(The laptop currently layers zsh on the host and sets it as the default shell,
+which achieves the same result; the wrapper lets you drop that layer. Dataripper
+is FCOS, which preinstalls toolbox, so the same image and wrapper apply there.)
+
+Add more under `shared/toolbox/<name>/` as needed (e.g. a ROCm-less `rust/` or
 `k8s/` toolbox). Keep them small and derived from the same base.
