@@ -112,13 +112,39 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
 - LAN bind is rendered from `secrets/inventory.toml`; Gufo has no auth and a
   reverse proxy is deferred.
 
+## Local DNS (toot primary; ivy backup deferred)
+
+- **toot** runs Technitium DNS Server as a baked rootful system quadlet
+  (`technitium.service`), published on the host IP as DNS/53 UDP+TCP and web
+  console/API 5380. Persistent state lives at `/var/mnt/data/technitium`
+  mounted to `/etc/dns:Z`; image is pinned by digest.
+- Technitium's own config files are not meant for hand-editing and its
+  `DNS_SERVER_*` env vars only initialize a fresh `/etc/dns`. The env file
+  (server domain, admin password, recursion, forwarders, blocking + block
+  lists) is rendered from `secrets/inventory.toml` `[technitium]`, with the
+  admin password pulled from a Proton Pass item via `secrets/technitium.env`
+  (a `pass://` reference rendered through `pass-cli run`, same pattern as
+  `secrets/hf.env`); the local
+  zone, host A/PTR records, and any later changes are configured once in the
+  web console and persist on the data disk across reprovisions. Rebuild
+  runbook: `hosts/toot/README.md`.
+- Local zone: `home.arpa` (RFC 8375). Every inventory host is
+  `<host>.home.arpa` with a reverse PTR. Filtering: OISD Small + StevenBlack
+  hosts; upstream forwarders: Cloudflare. Router DNS order: toot, then ivy
+  once configured, then Cloudflare.
+- **ivy backup (deferred):** same pattern with
+  `/var/mnt/models/technitium -> /etc/dns:Z`; configure the zone and records
+  in its web console too (or copy toot's `/etc/dns` state) so local names and
+  blocking survive toot being down. Not deployed yet; see
+  `hosts/toot/README.md`.
+
 ## Pinned container images
 
 External images are pinned by digest (`image:tag@sha256:...`) so builds are
 reproducible and a moved tag cannot silently change what runs. Pinned refs live
 in `hosts/ivy/quadlets/containers/*.container.j2` (Gufo runtime, legacy DS4),
 `shared/toolbox/devel/Containerfile` (fedora-toolbox base + pinned release
-binaries), `hosts/toot/toot.bu.j2` (uptime-kuma), and `just/coreos.just`
+binaries), `hosts/toot/toot.bu.j2` (uptime-kuma, technitium), and `just/coreos.just`
 (butane / ignition-validate / coreos-installer fallbacks used when no local
 binary exists).
 
@@ -140,6 +166,8 @@ is replaced; the token handling is already argv-safe.
 | Wake-on-LAN MAC | `secrets/inventory.toml` (gitignored) | `just mac` (`power.just`) |
 | Disk serials / `/dev/disk/by-id` paths | `secrets/inventory.toml` (gitignored) | `just build` (`.bu`, `install.env`), `just disk`, `just first-install` |
 | HF token | Proton Pass item, referenced by `secrets/hf.env` | `just build ivy` → Ignition file on ivy |
+| Technitium admin password (first start) | Proton Pass item, referenced by `secrets/technitium.env` (gitignored) | `just build toot` → Ignition env file |
+| Technitium zones / records / settings | toot's `/var/mnt/data/technitium` (web console) | backup before wiping the data disk |
 | Other secrets | `secrets/` (gitignored) | — |
 
 Committed files carry no addresses, MACs, disk paths or tokens: `hosts/*/*.bu.j2`,

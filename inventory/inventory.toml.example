@@ -50,3 +50,21 @@ data = "/dev/disk/by-id/nvme-<data-disk-model>_<data-disk-serial>_1"
 # Two blank 4 TB SATA HDDs (d2/d3), not touched by dataripper.bu.j2 yet.
 storage1 = "/dev/disk/by-id/ata-<hdd-model>_<hdd-serial-1>"
 storage2 = "/dev/disk/by-id/ata-<hdd-model>_<hdd-serial-2>"
+
+# Technitium DNS Server (toot; ivy backup later). Local host records are
+# <host>.<domain>, so toot becomes toot.home.arpa. home.arpa is reserved for
+# residential networks by RFC 8375; do not use .local (mDNS) or .lan
+# (uncoordinated). .internal is the ICANN-reserved private-use alternative.
+[technitium]
+domain = "home.arpa"
+# No password here: the first-start admin password comes from Proton Pass via
+# secrets/technitium.env (a pass:// reference), so the vault item is the single
+# source of truth for both `just build toot` and browser autofill. See
+# inventory/technitium.env.example.
+# Ads/tracker lists; Technitium accepts hosts-file and Adblock Plus formats.
+blocklists = [
+  "https://small.oisd.nl/",
+  "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts",
+]
+# Upstream fallback (Cloudflare) when Technitium is not authoritative.
+forwarders = ["1.1.1.1", "1.0.0.1"]

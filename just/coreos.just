@@ -3,8 +3,9 @@
 
 # Render <host>/<host>.bu.j2 (+ install.env.j2) and build <host>.ign from it.
 # .bu, install.env and .ign are generated artifacts, gitignored.
-# Hosts whose template references ENV.HF_TOKEN render through Proton Pass, so
-# the token reaches minijinja as HF_TOKEN and nothing else does.
+# Templates whose template references ENV.* secrets (HF_TOKEN,
+# DNS_ADMIN_PASSWORD) render through Proton Pass, using the matching dotenv
+# reference files, so only the referenced values reach minijinja.
 # Uses a local butane binary when present, else the butane container.
 [private]
 build host:
@@ -22,22 +23,28 @@ build host:
     # a real Ignition config.
     python3 scripts/check_repo.py --inventory
 
-    # Only hosts that reference the token go through the vault. pass-cli run
-    # scrubs the PAT from the child env, and masks secrets on stdout — which is
-    # why every render writes with --output instead of a shell redirect.
+    # Only templates that reference ENV.* secrets go through the vault.
+    # pass-cli run scrubs the PAT from the child env, and masks secrets on
+    # stdout — which is why every render writes with --output instead of a
+    # shell redirect.
     # Match the Proton Pass user units' filesystem key provider; the default
     # kernel keyring is process-scoped and causes cross-context force-logouts.
     export PROTON_PASS_KEY_PROVIDER="${PROTON_PASS_KEY_PROVIDER:-fs}"
     render=()
     env_flag=()
-    if grep -q 'ENV\.HF_TOKEN' "$tpl"; then
-        render=(pass-cli run --env-file secrets/hf.env --)
+    pass_files=()
+    grep -q 'ENV\.HF_TOKEN' "$tpl" && pass_files+=(secrets/hf.env) || true
+    grep -q 'ENV\.DNS_ADMIN_PASSWORD' "$tpl" && pass_files+=(secrets/technitium.env) || true
+    if [ ${#pass_files[@]} -gt 0 ]; then
+        env_file_args=()
+        for pf in "${pass_files[@]}"; do env_file_args+=(--env-file "$pf"); done
+        render=(pass-cli run "${env_file_args[@]}" --)
         env_flag=(--env)
         "${render[@]}" true || {
-            echo "pass-cli could not resolve secrets/hf.env." >&2
+            echo "pass-cli could not resolve: ${pass_files[*]}" >&2
             echo '  broken session?  pass-cli logout --force && pass-cli login' >&2
             echo '  (log in interactively; never pass an expanded --pat token on a command line)' >&2
-            echo "  wrong reference? check secrets/hf.env (pass://vault/item/field)" >&2
+            echo '  wrong reference? check those files (pass://vault/item/field)' >&2
             exit 1
         }
     fi
@@ -53,13 +60,16 @@ build host:
             --define host="{{host}}" --output "$env_file" "$env_file.j2" secrets/inventory.toml
     fi
 
+    # --files-dir lets Butane embed host-owned local files (contents.local)
+    # from hosts/<host>/ without inlining them in the template. The container
+    # sees the host dir mounted at /config.
     if command -v butane >/dev/null; then
-        butane -sp --output "$ign" "$bu"
+        butane -sp --files-dir "hosts/{{host}}" --output "$ign" "$bu"
     else
         podman run --rm \
             --volume "$PWD/hosts/{{host}}:/config:z" \
             quay.io/coreos/butane:latest@sha256:d8624c412988678b03b3f24a0129057cc7504328f148471414c44bd25c286816 \
-            --output "/config/{{host}}.ign" "/config/{{host}}.bu"
+            --files-dir /config --output "/config/{{host}}.ign" "/config/{{host}}.bu"
     fi
 
 # Validate the built Ignition config

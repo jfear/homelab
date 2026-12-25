@@ -3,6 +3,8 @@
 # Authorized keys come from [defaults] ssh_keys in secrets/inventory.toml.
 variant: fcos
 version: 1.7.0
+{% set h = hosts[host] %}
+{% set t = technitium %}
 passwd:
   users:
     - name: core
@@ -11,6 +13,48 @@ passwd:
         - {{ key | tojson }}
 {% endfor %}
 storage:
+  disks:
+    # Persistent service data HDD (2 TB SATA). Create the partition/filesystem
+    # once; wipe flags stay false so later reprovisions verify and reuse them,
+    # never wipe the data.
+    - device: {{ h.disks.data | tojson }}
+      wipe_table: false
+      partitions:
+        - number: 1
+          label: data
+  filesystems:
+    - device: /dev/disk/by-partlabel/data
+      path: /var/mnt/data
+      format: ext4
+      label: data
+      options:
+        - -m
+        - "1"
+      wipe_filesystem: false
+      with_mount_unit: true
+  directories:
+    # Persistent data root. core owns it so rootless services can create their
+    # own subdirectories; rootful containers also have access as root.
+    - path: /var/mnt/data
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/mnt/data/uptime-kuma
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /var/mnt/data/technitium
+      user:
+        name: core
+      group:
+        name: core
+      mode: 0755
+    - path: /etc/technitium
+      mode: 0755
   files:
     - path: /etc/hostname
       mode: 0644
@@ -27,15 +71,72 @@ storage:
           [Unit]
           Description=Uptime Kuma (homelab availability dashboard)
           Documentation=https://github.com/louislam/uptime-kuma
+          RequiresMountsFor=/var/mnt/data
 
           [Container]
           Image=docker.io/louislam/uptime-kuma:2@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e
           ContainerName=uptime-kuma
           PublishPort={{ hosts[host].ip }}:3001:3001
-          Volume=uptime-kuma-data:/app/data
+          Volume=/var/mnt/data/uptime-kuma:/app/data:Z
 
           [Service]
           Restart=always
+
+          [Install]
+          WantedBy=multi-user.target
+    # Technitium DNS Server. The DNS_SERVER_* env vars below initialize a
+    # fresh /etc/dns only (they are ignored once the config exists); zones,
+    # host records and any later setting changes are made in the web console
+    # and persist on the data disk across reprovisions. See
+    # hosts/toot/README.md for the setup/rebuild runbook.
+    # The admin password comes from Proton Pass: `just build toot` renders
+    # through pass-cli using the secrets/technitium.env reference, exposing it
+    # only as ENV.DNS_ADMIN_PASSWORD. Mode 0600: carries the password.
+    - path: /etc/technitium/technitium.env
+      mode: 0600
+      contents:
+        inline: |
+          DNS_SERVER_DOMAIN={{ host ~ "." ~ t.domain }}
+          DNS_SERVER_ADMIN_PASSWORD={{ ENV.DNS_ADMIN_PASSWORD | trim }}
+          DNS_SERVER_WEB_SERVICE_ENABLE_HTTPS=false
+          DNS_SERVER_RECURSION=AllowOnlyForPrivateNetworks
+          DNS_SERVER_ENABLE_BLOCKING=true
+          DNS_SERVER_BLOCK_LIST_URLS={{ t.blocklists | join(",") }}
+          DNS_SERVER_FORWARDERS={{ t.forwarders | join(",") }}
+          DNS_SERVER_FORWARDER_PROTOCOL=Udp
+          DNS_SERVER_PREFER_IPV6=false
+          DNS_SERVER_LOG_USING_LOCAL_TIME=true
+    # Rootful always-on quadlet: Podman's systemd generator turns this into
+    # technitium.service at boot (no login session or lingering needed).
+    - path: /etc/containers/systemd/technitium.container
+      mode: 0644
+      contents:
+        inline: |
+          [Unit]
+          Description=Technitium DNS Server (homelab DNS + ad/tracker blocking)
+          Documentation=https://github.com/TechnitiumSoftware/DnsServer
+          RequiresMountsFor=/var/mnt/data
+          After=network-online.target
+          Wants=network-online.target
+
+          [Container]
+          Image=docker.io/technitium/dns-server:15.6.2@sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245
+          ContainerName=technitium-dns
+          EnvironmentFile=/etc/technitium/technitium.env
+          PublishPort={{ h.ip }}:53:53/udp
+          PublishPort={{ h.ip }}:53:53/tcp
+          PublishPort={{ h.ip }}:5380:5380
+          Volume=/var/mnt/data/technitium:/etc/dns:Z
+          HealthCmd=/usr/bin/curl -fsS -m 5 http://127.0.0.1:5380/api/status
+          HealthInterval=30s
+          HealthTimeout=10s
+          HealthRetries=3
+          HealthStartPeriod=30s
+          HealthOnFailure=kill
+
+          [Service]
+          Restart=always
+          RestartSec=10
 
           [Install]
           WantedBy=multi-user.target
