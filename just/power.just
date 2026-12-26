@@ -1,6 +1,7 @@
 # Power management for hosts that are not always on (dataripper).
 
 # Wake a host with Wake-on-LAN (--wait blocks until SSH; WAKE_TIMEOUT secs).
+[group('Power')]
 wake host wait="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -29,6 +30,7 @@ wake host wait="0":
     fi
 
 # Graceful shutdown; interactive confirmation unless YES=1 (for scripts).
+[group('Power')]
 off host:
     #!/usr/bin/env bash
     set -euo pipefail

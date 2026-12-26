@@ -4,6 +4,7 @@
 # removed. LAN binds come from the rendered units, so nothing is substituted on
 # the host afterwards.
 # Render quadlets to ~/.config/containers/systemd and reload (--dry-run previews).
+[group('Services')]
 sync host dry_run="0":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -44,6 +45,7 @@ sync host dry_run="0":
 # legacy `just serve ivy ds4`). Aliases and memory/solo rules live in
 # hosts/<host>/model-registry.json.
 # Serve one or more registry models (or legacy ds4) and update pi models.json.
+[group('Services')]
 serve host *models:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -148,6 +150,7 @@ serve host *models:
     echo "served on {{host}}: ${models[*]}"
 
 # Unload whatever model is running and clear the managed pi provider.
+[group('Services')]
 unserve host:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -173,6 +176,7 @@ unserve host:
         --out "$HOME/.pi/agent/models.json" --host "$ip"
 
 # Regenerate local ~/.pi/agent/models.json from active units on ivy.
+[group('AI Models')]
 models-json host:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -190,6 +194,7 @@ models-json host:
     echo "updated pi models.json from active units on {{host}}"
 
 # Follow model logs (accepts registry aliases or unit names, including ds4).
+[group('AI Models')]
 logs host model:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -200,10 +205,12 @@ logs host model:
 
 # Regenerate the local pi models.json from ivy's active model units.
 # Thin alias for `just models-json ivy` (the common one-step refresh).
+[group('AI Models')]
 pi-reload:
     just models-json ivy
 
 # Show host status: hostname, failed/active units, memory, disk, and GPU (ivy).
+[group('Services')]
 status host:
     #!/usr/bin/env bash
     set -euo pipefail

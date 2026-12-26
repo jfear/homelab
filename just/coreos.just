@@ -74,6 +74,7 @@ build host:
 
 # Validate the built Ignition config
 # Uses a local validator when present, else the ignition-validate container.
+[group('CoreOS')]
 validate host: (build host)
     #!/usr/bin/env bash
     set -euo pipefail
@@ -90,6 +91,7 @@ validate host: (build host)
 # marker file. No host-specific settings leak into the first install; the
 # follow-up `just reprovision <host>` applies hosts/<host>/<host>.ign.
 # Uses local butane/ignition-validate when present, else their containers.
+[group('CoreOS')]
 [doc('build the shared general Ignition config for first install')]
 build-general:
     #!/usr/bin/env bash
@@ -125,6 +127,7 @@ build-general:
 # Serve only general.ign over HTTP bound to hosts.laptop.ip (never 0.0.0.0).
 # Used once during first install so the target's live environment can fetch the
 # general Ignition. Kexec reprovisioning needs no HTTP server.
+[group('CoreOS')]
 [doc('serve general.ign over HTTP on the LAN for first install')]
 serve-general port="8000":
     #!/usr/bin/env bash
@@ -152,6 +155,7 @@ serve-general port="8000":
 # Print the exact first-install commands for a blank host: boot a stock live
 # USB, run coreos-installer install against the system disk with the general
 # Ignition URL, then follow up with kexec reprovisioning.
+[group('CoreOS')]
 [doc('print first-install commands for a blank host (live USB + general Ignition)')]
 first-install host:
     #!/usr/bin/env bash
@@ -222,6 +226,7 @@ pxe-artifacts:
 
 # Purge cached live artifacts and per-host kexec initrds. Footprint:
 # ~930 MiB shared pxe cache + ~1 GiB per host kexec initrd.
+[group('CoreOS')]
 [doc('purge cached pxe/kexec/iso artifacts (free disk or refresh images)')]
 clean-artifacts:
     #!/usr/bin/env bash
@@ -294,6 +299,7 @@ kexec-initrd host: (build host)
 #
 # The general marker file is deliberately absent from this host-specific
 # install; verify asserts it is gone.
+[group('CoreOS')]
 [doc('reprovision <host> via kexec + embedded rootfs (requires console access)')]
 reprovision host service="":
     #!/usr/bin/env bash
@@ -469,6 +475,7 @@ reprovision host service="":
 # Checks hostname, failed units, baked service (if supplied), the current
 # Fedora boot entry, kexec-tools, and absence of the general marker file.
 # On ivy, also checks core's GPU groups and SELinux container_use_devices.
+[group('CoreOS')]
 [doc('verify a reprovisioned host (hostname, units, service, boot entry, kexec, marker)')]
 verify host service="":
     #!/usr/bin/env bash

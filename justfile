@@ -10,6 +10,7 @@ import 'just/checks.just'
 
 # Show the layout
 [doc('show repo layout')]
+[group('General')]
 layout:
     @echo "hosts:   ivy toot dataripper laptop"
     @echo "channels: ignition (just build/validate/build-general/reprovision) | quadlets (just sync/serve)"

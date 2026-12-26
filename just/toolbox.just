@@ -5,6 +5,7 @@
 
 # Build the shared devel toolbox image (digest-pinned fedora-toolbox base;
 # pinned release binaries are sha256-verified inside the Containerfile).
+[group('Toolbox')]
 [doc('build the shared devel toolbox image')]
 build-toolbox:
     #!/usr/bin/env bash
@@ -14,6 +15,7 @@ build-toolbox:
 # Smoke-check the built image: run every baked binary's version print in a
 # throwaway container. The Containerfile also smoke-checks at build time; this
 # re-checks the published image without creating a toolbox.
+[group('Toolbox')]
 [doc('smoke-check the devel toolbox image (run baked binaries)')]
 check-toolbox:
     #!/usr/bin/env bash
@@ -49,6 +51,7 @@ check-toolbox:
 # Ship the devel toolbox image to a host over ssh (podman save | ssh podman
 # load). Internal-only distribution for now: no registry. The image lands on
 # the target under the same tag it was built with.
+[group('Toolbox')]
 [doc('ship the devel toolbox image to <host> over ssh (no registry)')]
 push-image host:
     #!/usr/bin/env bash
@@ -62,6 +65,7 @@ push-image host:
 # Bootstrap user state inside the devel toolbox (idempotent; safe to re-run):
 # rustup toolchain + cargo plugins, Pi managed install, user-local helpers.
 # Creates the toolbox from the image on first run.
+[group('Toolbox')]
 [doc('bootstrap user state inside the devel toolbox (idempotent)')]
 bootstrap-toolbox:
     #!/usr/bin/env bash

@@ -17,6 +17,7 @@
 # a pinned runner (e.g. `uvx huggingface_hub`). The token handling below is
 # already safe for whatever image replaces it.
 # Pull a Hugging Face repo/file into /var/mnt/models/<dir>/ on ivy.
+[group('AI Models')]
 fetch repo dir file="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -45,6 +46,7 @@ fetch repo dir file="":
     echo "fetched {{repo}} -> /var/mnt/models/{{dir}} on ivy"
 
 # Install an official Gufo bundle into /var/mnt/models/gufo/<id>/ on ivy.
+[group('AI Models')]
 gufo-install host model_id:
     #!/usr/bin/env bash
     set -euo pipefail
