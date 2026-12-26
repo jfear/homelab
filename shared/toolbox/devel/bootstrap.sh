@@ -14,7 +14,6 @@
 #   - retiring old ~/.pixi global envs (separate manual step per plan; this
 #     script only warns if they are still around, never touches them)
 #   - pi extension installs (`pi install ...`) and Pi auth/model configuration
-#   - pass-cli: no verifiable public release channel found yet (see TODO below)
 
 set -euo pipefail
 
@@ -130,17 +129,48 @@ else
     rm -f /tmp/pi-install.sh
 fi
 
-# --- pass-cli ------------------------------------------------------------------
-# TODO(owner): pin pass-cli here once a verifiable public distribution channel
-# (release URL + published checksum) is confirmed. Proton Pass CLI 2.8.2 is
-# installed on the laptop, but the 2026-12-23 plan session found no public
-# pinned download/checksum, so bootstrap only checks and warns — it never
-# installs from an unverified source. Login itself stays interactive
-# (`pass-cli login`; never an expanded --pat token on a command line).
-if command -v pass-cli >/dev/null 2>&1; then
-    echo "skip: pass-cli present ($(pass-cli --version 2>/dev/null | head -n1))"
+# --- pass-cli (pinned official release binary) ---------------------------------
+# Proton publishes a versions manifest with per-platform sha256 hashes at
+# https://proton.me/download/pass-cli/versions.json (docs:
+# https://protonpass.github.io/pass-cli/get-started/installation/). The URL
+# below follows the manifest's scheme for the pinned version; the download is
+# verified against the pinned hash (taken from the manifest for 2.8.2), so a
+# moved/tampered artifact fails the install instead of executing. Installed to
+# ~/.local/bin — shared $HOME, so host and toolboxes get the same binary.
+# Do NOT use `pass-cli update` (it would drift from this pin). Login stays
+# interactive (`pass-cli login`; never an expanded --pat token on a command
+# line); host sessions get their service-managed session via the systemd units.
+PASS_CLI_VERSION="2.8.2"
+case "$(uname -m)" in
+    x86_64)
+        pass_cli_arch="x86_64"
+        pass_cli_sha256="c23dd5acb5acbc66a6a19741c2e3f36080e949c2e753e23ecf4ced95b8cbe555"
+        ;;
+    aarch64)
+        pass_cli_arch="aarch64"
+        pass_cli_sha256="ea1b91740b65e153b5bda44b1b30fab7a8a98af8be24c290cb2fcd688918e1b1"
+        ;;
+    *)
+        pass_cli_arch=""
+        ;;
+esac
+pass_cli="$HOME/.local/bin/pass-cli"
+pass_cli_installed=""
+if [ -x "$pass_cli" ]; then
+    pass_cli_installed="$("$pass_cli" --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+fi
+if [ "$pass_cli_installed" = "$PASS_CLI_VERSION" ]; then
+    echo "skip: pass-cli $PASS_CLI_VERSION already installed"
+elif [ -z "$pass_cli_arch" ]; then
+    echo "warning: pass-cli $PASS_CLI_VERSION — unsupported arch $(uname -m); install manually" >&2
 else
-    echo "warning: pass-cli missing — install Proton Pass CLI manually (see TODO in this script)" >&2
+    echo "installing: pass-cli $PASS_CLI_VERSION (linux-$pass_cli_arch)"
+    mkdir -p "$HOME/.local/bin"
+    curl -fsSL -o /tmp/pass-cli \
+        "https://proton.me/download/pass-cli/${PASS_CLI_VERSION}/pass-cli-linux-${pass_cli_arch}"
+    echo "${pass_cli_sha256}  /tmp/pass-cli" | sha256sum -c -
+    install -m 0755 /tmp/pass-cli "$pass_cli"
+    rm -f /tmp/pass-cli
 fi
 
 # --- leftover pixi global envs (retirement is a separate manual step) ---------
