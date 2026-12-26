@@ -35,6 +35,11 @@ just bootstrap-toolbox    # create the toolbox + install per-user state (idempot
 toolbox enter homelab-devel
 ```
 
+Other hosts run the same `bootstrap.sh` from the laptop: FCOS has no repo
+checkout there, so `just bootstrap-remote <host>` pipes the script over ssh
+into the toolbox on stdin (add `DETACH=1` for a cold run; see
+`hosts/dataripper/README.md`).
+
 The image owns system packages and pinned release binaries in `/usr/local/bin`
 (pixi, uv/uvx, rustup-init, openspec); `bootstrap.sh` owns the per-user state
 in shared `$HOME` (rustup toolchain, cargo plugins, Pi, helpers). See

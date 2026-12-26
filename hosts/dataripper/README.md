@@ -28,18 +28,29 @@ attach to a fixed zellij session that survives disconnects:
 
 1. From the laptop, ship the image (internal-only for now, no registry):
    `just push-image dataripper` (`podman save | ssh core@<ip> podman load`).
-2. On dataripper, run `dev` — the script at `shared/toolbox/devel/dev`,
+2. From the laptop, bootstrap per-user state in dataripper's toolbox:
+   `DETACH=1 just bootstrap-remote dataripper` (cold run — rustup + cargo
+   builds take many minutes, so it detaches into `~/Scratch/bootstrap.log`
+   and survives an ssh drop; follow it with
+   `ssh core@<ip> tail -f ~/Scratch/bootstrap.log`). Idempotent: re-run any
+   time, and without `DETACH=1` it streams to the terminal. dataripper has no
+   repo checkout, so the recipe pipes `shared/toolbox/devel/bootstrap.sh`
+   over ssh on stdin rather than copying it — the script only writes under
+   `$HOME`, which is shared into the toolbox.
+3. On dataripper, run `dev` — the script at `shared/toolbox/devel/dev`,
    inlined into `dataripper.bu.j2` and deployed as `/usr/local/bin/dev`.
    It creates the toolbox if needed, then
    `toolbox run -c homelab-devel zellij attach --create dev`.
-3. Disconnecting is safe: toolbox containers stay running (the
+4. Disconnecting is safe: toolbox containers stay running (the
    init-container watch loop), so the zellij server and session survive.
    A host reboot does not end them gently — dataripper is burst/disposable
    by design.
 
 zsh is the pane shell via the zellij config (`default_shell "/bin/zsh"`,
 owned by the dotfiles repo at `~/.config/zellij/`); zsh is not installed on
-the FCOS host itself.
+the FCOS host itself. `~/.local/bin` (pi, pass-cli) is on `$PATH` via the
+dotfiles zsh env, not `/etc/profile`: `zellij`/`zsh -lc` find those binaries,
+plain `bash -lc` over ssh does not.
 
 ## Git access (no pass-cli here)
 

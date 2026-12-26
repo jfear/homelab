@@ -39,6 +39,9 @@ Butane/Ignition, Podman quadlets, and just. Start with `README.md` and
 - `just first-install <host>`, `just build-general`, `just serve-general`.
 - `just build-toolbox` / `just check-toolbox` / `just bootstrap-toolbox` —
   build, smoke-check, and bootstrap the shared devel toolbox image.
+- `just bootstrap-remote <host>` — same bootstrap on a remote host over ssh
+  (pipes `bootstrap.sh` on stdin; `DETACH=1` runs it detached logging to
+  `~/Scratch/bootstrap.log`).
 - `just clean-artifacts` — purge cached pxe/kexec/iso artifacts.
 
 ## Conventions and traps
