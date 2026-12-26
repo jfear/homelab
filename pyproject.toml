@@ -1,0 +1,5 @@
+# Static-analysis configuration only — this repo is not a Python package.
+# tests/ imports scripts/ivy_models.py via a sys.path insert at runtime;
+# declare the path so type checkers resolve it too.
+[tool.ty.environment]
+extra-paths = ["scripts"]
