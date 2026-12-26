@@ -41,6 +41,38 @@ zsh is the pane shell via the zellij config (`default_shell "/bin/zsh"`,
 owned by the dotfiles repo at `~/.config/zellij/`); zsh is not installed on
 the FCOS host itself.
 
+## Git access (no pass-cli here)
+
+The Proton Pass CLI user units (dotfiles/chezmoi) stay on the **laptop**
+only: on a headless box they supervise an interactive SSH agent, which is
+not what dataripper needs. `shared/toolbox/devel/bootstrap.sh` still drops
+the pinned `pass-cli` binary into the shared home, but it stays inert here
+(no `pat.env`, no units).
+
+- **Interactive sessions:** SSH agent forwarding — the laptop's Proton Pass
+  agent rides the SSH connection, so git uses vault keys while you are
+  connected. Enable `ForwardAgent yes` for dataripper in the laptop's
+  `~/.ssh/config`. New zellij panes pick up the forwarded agent on
+  re-attach, but anything still running when the SSH connection drops
+  loses it — hence the deploy key.
+- **Detached panes, build jobs, agents (anything after disconnect):** one
+  GitHub deploy key. Home lives on d1 and survives reprovision, so this is
+  a once-per-disk-lifetime setup:
+
+  ```sh
+  ssh-keygen -t ed25519 -f ~/.ssh/deploy_github -N '' -C dataripper
+  # Add the printed public key on GitHub: repo -> Settings -> Deploy keys
+  # (tick "Allow write access" only if dataripper must push).
+  cat >> ~/.ssh/config <<'EOF'
+  Host github.com
+      IdentityFile ~/.ssh/deploy_github
+      IdentitiesOnly yes
+  EOF
+  ```
+
+  `gh auth login` persists the same way if you need the GitHub API, not
+  just git.
+
 ## Provisioning
 
 As Fedora CoreOS, dataripper uses the same two methods as the other hosts:
