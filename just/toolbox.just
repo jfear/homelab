@@ -42,6 +42,8 @@ check-toolbox:
         wol --version
         zsh --version
         shellcheck --version
+        # clipboard providers for nvim inside zellij/SSH (dnf-managed)
+        command -v xclip xsel wl-copy
     '
 
 # Ship the devel toolbox image to a host over ssh (podman save | ssh podman

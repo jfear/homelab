@@ -66,11 +66,15 @@ ARG OPENSPEC_VERSION=v2.4.2
 # deps cargo needs for the bootstrap cargo-install step (cargo-update wants
 # cmake + OpenSSL headers). podman is intentionally absent (host shim only);
 # ruff/ty/pytest are intentionally absent (project-local, not global).
+# Clipboard providers (xclip/xsel/wl-clipboard) are explicit so nvim's
+# :checkhealth vim.provider finds one inside zellij/SSH sessions; previously
+# only xsel/wl-clipboard were present as transitive deps.
 RUN dnf install -y \
         neovim just gh git fd-find bat zoxide du-dust duf eza \
         ripgrep fzf hyperfine zsh shellcheck \
         python3 python3-pip nodejs nodejs-npm \
         alsa-lib ffmpeg-free \
+        xclip xsel wl-clipboard \
         butane ignition-validate coreos-installer \
         openssh-clients rsync curl tar unzip jq \
         chezmoi wol \
