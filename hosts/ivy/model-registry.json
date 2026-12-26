@@ -110,6 +110,51 @@
         "maxTokens": 32768,
         "input": ["text", "image"]
       }
+    },
+    "asr": {
+      "label": "Qwen3-ASR 1.7B (Gufo companion)",
+      "official_model_id": "qwen3-asr",
+      "companion": true,
+      "task": "asr",
+      "unit": "gufo-asr.service",
+      "container": "gufo-asr",
+      "quadlet": "gufo-asr.container.j2",
+      "port": 18084,
+      "served_model_name": "qwen3-asr-1.7b",
+      "exclusive": false,
+      "budget_gib": 6,
+      "cache_ram_gib": 0,
+      "notes": "Speech-to-text companion (Gufo docs: 5.1 GiB). OpenAI-compatible POST /v1/audio/transcriptions on :18084; accepts WAV/FLAC/MP3/OGG/WebM/M4A/MP4 up to 30 min per recording. Companion slot: runs beside text models, never listed in pi models.json, not stopped by `just serve` of text models. Weights: `just gufo-install ivy qwen3-asr`."
+    },
+    "embedding": {
+      "label": "EmbeddingGemma 2 (Gufo companion)",
+      "official_model_id": "embeddinggemma-2",
+      "companion": true,
+      "task": "embedding",
+      "unit": "gufo-embedding.service",
+      "container": "gufo-embedding",
+      "quadlet": "gufo-embedding.container.j2",
+      "port": 18085,
+      "served_model_name": "embeddinggemma-2",
+      "exclusive": false,
+      "budget_gib": 2,
+      "cache_ram_gib": 0,
+      "notes": "Embedding companion (Gufo docs: 1.1 GiB). POST /v1/embeddings on :18085; text/image/audio/video into one 768-dim space; inputs up to 8192 tokens, 2048 per request. Companion slot rules as for asr. Weights: `just gufo-install ivy embeddinggemma-2`."
+    },
+    "rerank": {
+      "label": "Qwen3-Reranker 0.6B (Gufo companion)",
+      "official_model_id": "qwen3-reranker-0.6b",
+      "companion": true,
+      "task": "rerank",
+      "unit": "gufo-rerank.service",
+      "container": "gufo-rerank",
+      "quadlet": "gufo-rerank.container.j2",
+      "port": 18086,
+      "served_model_name": "qwen3-reranker-0.6b",
+      "exclusive": false,
+      "budget_gib": 4,
+      "cache_ram_gib": 0,
+      "notes": "Reranking companion (Gufo docs: 3.0 GiB). POST /v1/rerank on :18086; scores documents against a query (text only). Companion slot rules as for asr. Weights: `just gufo-install ivy qwen3-reranker-0.6b`."
     }
   }
 }

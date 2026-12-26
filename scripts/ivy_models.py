@@ -9,14 +9,16 @@ in the local ~/.pi/agent/models.json without touching unrelated providers.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 
-def fail(message: str, code: int = 2) -> None:
+def fail(message: str, code: int = 2) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(code)
 
@@ -27,9 +29,10 @@ def load_json(path: Path, *, missing_ok: bool = False) -> dict:
             return {}
         fail(f"missing file: {path}")
     try:
-        data = json.loads(path.read_text())
+        raw: object = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError) as error:
         fail(f"cannot read {path}: {error}")
+    data = raw
     if not isinstance(data, dict):
         fail(f"{path} must contain a JSON object")
     return data
@@ -50,6 +53,26 @@ def managed_units(registry: dict) -> list[str]:
         if unit:
             units.append(str(unit))
     return units
+
+
+def is_companion(model: dict) -> bool:
+    """Companion-class models (ASR/embedding/rerank) run beside text models.
+
+    They occupy Gufo per-task slots instead of the text-model slot, never get
+    a pi models.json entry (no `pi` metadata), and `just serve` of text models
+    never stops them. `just unserve` and `just unserve-model` do.
+    """
+    return bool(model.get("companion"))
+
+
+def resident_models(registry: dict, resident_units: list[str],
+                    exclude: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    """Registry models whose units are active but not part of the target set."""
+    resident = set(resident_units)
+    target_units = {str(model.get("unit")) for _, model in exclude}
+    return [(key, model) for key, model in registry["models"].items()
+            if model.get("unit") and str(model["unit"]) in resident
+            and str(model["unit"]) not in target_units]
 
 
 def legacy_stop_units(registry: dict) -> list[str]:
@@ -75,12 +98,20 @@ def resolve_model_alias(registry: dict, alias: str) -> tuple[str, dict]:
     fail(f"unknown model alias '{alias}' (known: {known})")
 
 
-def validate_active(registry: dict, active: list[str]) -> list[tuple[str, dict]]:
+def validate_active(registry: dict, active: list[str],
+                    resident_units: list[str] | None = None
+                    ) -> tuple[list[tuple[str, dict]], list[tuple[str, dict]]]:
+    """Validate a serve request; return (targets, resident_kept).
+
+    `targets` are the resolved requested aliases; `resident_kept` are registry
+    models that stay loaded alongside them (resident companions always; a
+    resident text model when the request contains no text model). Memory and
+    pairing policy is checked against targets + resident_kept.
+    """
     if not active:
         fail("no active model aliases given")
     if len(set(active)) != len(active):
         fail("model aliases must not repeat")
-    models = registry["models"]
 
     legacy = legacy_aliases(registry)
     if any(alias in legacy for alias in active):
@@ -89,30 +120,65 @@ def validate_active(registry: dict, active: list[str]) -> list[tuple[str, dict]]
         fail(f"'{active[0]}' is a legacy unit; use the legacy single-model path")
 
     resolved = [resolve_model_alias(registry, alias) for alias in active]
+    text_targets = [(key, model) for key, model in resolved if not is_companion(model)]
 
     budget = registry.get("budget", {})
     usable = float(budget.get("usable_gib", 188))
     reserve = float(budget.get("reserve_gib", 12))
     max_models = int(budget.get("max_models", 2))
 
-    if len(resolved) > max_models:
-        fail(f"at most {max_models} text models may run together; requested {len(resolved)}")
-    if len(resolved) > 1 and any(model.get("exclusive") for _, model in resolved):
-        exclusive = ", ".join(key for key, model in resolved if model.get("exclusive"))
+    # Residents that stay loaded: companion units are never stopped by serve;
+    # a resident text model stays when no text model is requested (starting a
+    # companion must not unload the running LLM). Non-target resident text is
+    # otherwise stopped by the plan, so it does not count against the budget.
+    resident_kept: list[tuple[str, dict]] = []
+    for key, model in resident_models(registry, resident_units or [], resolved):
+        if is_companion(model) or not text_targets:
+            resident_kept.append((key, model))
+
+    effective = resolved + resident_kept
+    check_text_policy(effective, max_models, len(text_targets))
+    check_companion_slots(effective)
+    check_budget(effective, reserve, usable)
+    return resolved, resident_kept
+
+
+def check_text_policy(effective: list[tuple[str, dict]], max_models: int,
+                      requested_text: int) -> None:
+    """At most max_models text models together; exclusive models run alone."""
+    text = [(key, model) for key, model in effective if not is_companion(model)]
+    if len(text) > max_models:
+        fail(f"at most {max_models} text models may run together; "
+             f"requested {requested_text} with {len(text)} active")
+    if len(text) > 1 and any(model.get("exclusive") for _, model in text):
+        exclusive = ", ".join(key for key, model in text if model.get("exclusive"))
         fail(f"exclusive model(s) must run alone: {exclusive}")
 
+
+def check_companion_slots(effective: list[tuple[str, dict]]) -> None:
+    """Gufo gives companions one slot per task; two same-task models would contend."""
+    seen_tasks: dict[str, str] = {}
+    for key, model in effective:
+        if not is_companion(model):
+            continue
+        task = str(model.get("task", key))
+        if task in seen_tasks:
+            fail(f"companion task '{task}' already occupied by {seen_tasks[task]}")
+        seen_tasks[task] = key
+
+
+def check_budget(effective: list[tuple[str, dict]], reserve: float, usable: float) -> None:
     total = sum(float(model.get("budget_gib", 0)) + float(model.get("cache_ram_gib", 0))
-                for _, model in resolved)
+                for _, model in effective)
     if total + reserve > usable:
         detail = ", ".join(
             f"{key}={model.get('budget_gib', 0)}+{model.get('cache_ram_gib', 0)} GiB"
-            for key, model in resolved
+            for key, model in effective
         )
         fail(
             f"memory budget exceeded: {detail} = {total:g} GiB + "
             f"{reserve:g} GiB reserve > {usable:g} GiB usable"
         )
-    return resolved
 
 
 def model_entry(model: dict, host: str) -> dict:
@@ -134,8 +200,12 @@ def model_entry(model: dict, host: str) -> dict:
 def render_provider(registry: dict, active: list[str], host: str) -> dict:
     provider_cfg = registry.get("provider", {})
     provider_id = str(provider_cfg.get("id", "ivy"))
-    resolved = validate_active(registry, active) if active else []
-    entries = [model_entry(model, host) for _, model in resolved]
+    resolved, _resident = validate_active(registry, active) if active else ([], [])
+    # pi models.json is the text-model channel; companions never enter it.
+    entries = [model_entry(model, host)
+               for _, model in resolved if not is_companion(model)]
+    if not entries:
+        fail("active aliases contain no text models; companions never enter models.json")
     provider = {
         "name": provider_cfg.get("name", provider_id),
         "baseUrl": entries[0]["baseUrl"],
@@ -159,10 +229,8 @@ def write_atomic(path: Path, data: dict) -> None:
             os.fsync(handle.fileno())
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 
@@ -182,7 +250,12 @@ def cmd_plan(args: argparse.Namespace) -> int:
         if len(active) != 1:
             fail("legacy model aliases must run alone")
         target_unit = legacy[active[0]]
-        stops = [u for u in dict.fromkeys(all_managed + all_legacy_stop) if u != target_unit]
+        # Same companion policy as the managed path: legacy serve never stops
+        # companion units (DS4 memory alongside companions is unmanaged).
+        companion_units = {str(model.get("unit"))
+                           for model in registry["models"].values() if is_companion(model)}
+        stops = [u for u in dict.fromkeys(all_managed + all_legacy_stop)
+                 if u != target_unit and u not in companion_units]
         for unit in stops:
             print(f"STOP\t{unit}")
         print(f"START\t{target_unit}")
@@ -191,19 +264,28 @@ def cmd_plan(args: argparse.Namespace) -> int:
         print(f"LEGACY\t{target_unit}")
         return 0
 
-    resolved = validate_active(registry, active)
+    resolved, _resident = validate_active(registry, active, args.resident)
     target_units = [str(model["unit"]) for _, model in resolved]
-    stops = [
-        u for u in dict.fromkeys(all_managed + all_legacy_stop)
-        if u not in target_units
-    ]
+    text_targets = [model for _, model in resolved if not is_companion(model)]
+    # Companions are persistent side-services: serve/plan only ever stop text
+    # (and legacy) units, and only when a text model is part of the request.
+    # `just unserve` / `just unserve-model` are the way to stop companions.
+    stops = []
+    if text_targets:
+        companion_units = {str(model.get("unit"))
+                           for model in registry["models"].values() if is_companion(model)}
+        stops = [
+            u for u in dict.fromkeys(all_managed + all_legacy_stop)
+            if u not in target_units and u not in companion_units
+        ]
     for unit in stops:
         print(f"STOP\t{unit}")
     for unit in target_units:
         print(f"START\t{unit}")
     for key, model in resolved:
         print(f"ENDPOINT\t{key}\t{int(model['port'])}")
-        print(f"PI_ACTIVE\t{key}")
+        if not is_companion(model):
+            print(f"PI_ACTIVE\t{key}")
     return 0
 
 
@@ -240,6 +322,9 @@ def cmd_active_aliases(args: argparse.Namespace) -> int:
     registry = load_registry(args.registry)
     active_units = set(args.units)
     for key, model in registry["models"].items():
+        if is_companion(model):
+            # Companions have no pi entry; models.json stays text-only.
+            continue
         if model.get("unit") in active_units:
             # One alias per line: newline-delimited output is unambiguous for
             # callers reading into a bash array (mapfile), unlike space-joined.
@@ -257,8 +342,10 @@ def cmd_render_pi(args: argparse.Namespace) -> int:
     if not isinstance(providers, dict):
         fail(f"{args.out}: providers must be an object")
 
-    if args.active:
-        providers[provider_id] = render_provider(registry, list(args.active), args.host)
+    text_active = [alias for alias in args.active
+                   if not is_companion(resolve_model_alias(registry, alias)[1])]
+    if text_active:
+        providers[provider_id] = render_provider(registry, text_active, args.host)
     else:
         providers.pop(provider_id, None)
 
@@ -284,6 +371,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("plan", help="validate active aliases and print STOP/START/ENDPOINT/PI_ACTIVE lines")
     p.add_argument("--active", nargs="*", default=[])
+    p.add_argument("--resident", nargs="*", default=[],
+                   help="systemd units currently active on the host; resident "
+                        "companions stay loaded and count against the budget")
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("stop-list", help="print all managed and legacy stop units")

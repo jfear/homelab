@@ -25,9 +25,9 @@ import ivy_models  # noqa: E402
 
 
 def _model(key, unit, port, *, exclusive=False, budget=40, cache=8,
-           ctx=262144, maxtok=32768):
+           ctx=262144, maxtok=32768, companion=False, task=None):
     container = unit.removesuffix(".service")
-    return {
+    model = {
         "label": key,
         "official_model_id": f"{key}-q2",
         "unit": unit,
@@ -38,11 +38,16 @@ def _model(key, unit, port, *, exclusive=False, budget=40, cache=8,
         "exclusive": exclusive,
         "budget_gib": budget,
         "cache_ram_gib": cache,
-        "pi": {
-            "id": key, "name": key, "reasoning": True,
-            "contextWindow": ctx, "maxTokens": maxtok, "input": ["text"],
-        },
     }
+    if companion:
+        model["companion"] = True
+        model["task"] = task or key
+        return model
+    model["pi"] = {
+        "id": key, "name": key, "reasoning": True,
+        "contextWindow": ctx, "maxTokens": maxtok, "input": ["text"],
+    }
+    return model
 
 
 def make_registry():
@@ -68,6 +73,12 @@ def make_registry():
             "small1": _model("small1", "gufo-small1.service", 18081),
             "small2": _model("small2", "gufo-small2.service", 18082),
             "small3": _model("small3", "gufo-small3.service", 18083),
+            "asr1": _model("asr1", "gufo-asr1.service", 18090,
+                           companion=True, task="asr", budget=6, cache=0),
+            "asr2": _model("asr2", "gufo-asr2.service", 18091,
+                           companion=True, task="asr", budget=6, cache=0),
+            "emb1": _model("emb1", "gufo-emb1.service", 18092,
+                           companion=True, task="embedding", budget=2, cache=0),
         },
     }
 
@@ -144,6 +155,90 @@ class SyntheticRegistryTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("budget", err.lower())
 
+    # ---- plan: companions ----
+    def test_plan_companion_solo(self):
+        # Starting a companion stops nothing (not even other text models are
+        # implied) and produces no pi entry.
+        out, rc, _ = self.run_cli("plan", "--active", "asr1")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        self.assertEqual(_field(lines, "START", 1), ["gufo-asr1.service"])
+        self.assertEqual(_field(lines, "STOP", 1), [])
+        self.assertEqual(_field(lines, "ENDPOINT", 1), ["asr1"])
+        self.assertEqual(_field(lines, "PI_ACTIVE", 1), [])
+
+    def test_plan_text_serve_never_stops_companions(self):
+        out, rc, _ = self.run_cli("plan", "--active", "small1")
+        self.assertEqual(rc, 0)
+        stops = _field(out.splitlines(), "STOP", 1)
+        self.assertIn("gufo-small2.service", stops)
+        self.assertIn("ds4.service", stops)
+        for companion in ("gufo-asr1.service", "gufo-asr2.service", "gufo-emb1.service"):
+            self.assertNotIn(companion, stops)
+
+    def test_plan_text_plus_companion(self):
+        out, rc, _ = self.run_cli("plan", "--active", "small1", "asr1")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        self.assertEqual(sorted(_field(lines, "START", 1)),
+                         ["gufo-asr1.service", "gufo-small1.service"])
+        self.assertEqual(_field(lines, "PI_ACTIVE", 1), ["small1"])
+        self.assertEqual(len(_field(lines, "ENDPOINT", 1)), 2)
+
+    def test_plan_companion_keeps_resident_text_model(self):
+        # Serving only a companion must not unload the resident text model,
+        # and two text models already at the cap stay valid.
+        out, rc, _ = self.run_cli("plan", "--active", "asr1",
+                                  "--resident", "gufo-small1.service", "gufo-small2.service")
+        self.assertEqual(rc, 0)
+        lines = out.splitlines()
+        self.assertEqual(_field(lines, "STOP", 1), [])
+        self.assertEqual(_field(lines, "START", 1), ["gufo-asr1.service"])
+
+    def test_plan_companion_dup_task_rejected(self):
+        _, rc, err = self.run_cli("plan", "--active", "asr1", "asr2")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("companion task", err)
+
+    def test_plan_companion_dup_task_with_resident_rejected(self):
+        _, rc, err = self.run_cli("plan", "--active", "asr2",
+                                  "--resident", "gufo-asr1.service")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("companion task", err)
+
+    def test_plan_companion_counts_against_budget(self):
+        reg = make_registry()
+        reg["budget"]["usable_gib"] = 19  # asr1(6) + resident emb1(2) + 12 reserve > 19
+        path = Path(self.td.name) / "tight-companion.json"
+        path.write_text(json.dumps(reg))
+        _, rc, err = run_cli(path, "plan", "--active", "asr1",
+                             "--resident", "gufo-emb1.service")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("budget", err.lower())
+
+    def test_plan_text_plus_companion_budget_rejected(self):
+        reg = make_registry()
+        reg["budget"]["usable_gib"] = 60  # small1(48) + asr1(6) + 12 reserve > 60
+        path = Path(self.td.name) / "tight-pair.json"
+        path.write_text(json.dumps(reg))
+        _, rc, err = run_cli(path, "plan", "--active", "small1", "asr1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("budget", err.lower())
+
+    def test_plan_companions_ignore_max_models_cap(self):
+        # two text models + two companions: cap counts text only
+        _, rc, err = self.run_cli("plan", "--active", "small1", "small2", "asr1", "emb1")
+        self.assertEqual(rc, 0, err)
+
+    def test_render_pi_rejects_companion_only_active(self):
+        out_path = Path(self.td.name) / "models.json"
+        out_path.write_text(json.dumps({"providers": {"ivy": {"models": []}}}))
+        _, rc, _ = self.run_cli("render-pi", "--out", str(out_path),
+                                "--host", "10.0.0.1", "--active", "asr1")
+        self.assertEqual(rc, 0)
+        prov = json.loads(out_path.read_text())["providers"]
+        self.assertNotIn("ivy", prov)
+
     # ---- plan: legacy ----
     def test_plan_legacy_ds4(self):
         out, rc, _ = self.run_cli("plan", "--active", "ds4")
@@ -196,9 +291,10 @@ class SyntheticRegistryTest(unittest.TestCase):
     def test_active_aliases_newline_delimited(self):
         out, rc, _ = self.run_cli("active-aliases", "--units",
                                   "gufo-small1.service", "gufo-big.service",
-                                  "ds4.service")
+                                  "gufo-asr1.service", "ds4.service")
         self.assertEqual(rc, 0)
-        # one alias per line; legacy ds4 has no registry model so is not mapped
+        # one alias per line; legacy ds4 has no registry model so is not
+        # mapped, and companions never enter pi models.json
         self.assertEqual(sorted(out.splitlines()), ["big", "small1"])
 
     def test_active_aliases_empty_when_no_match(self):
@@ -288,6 +384,16 @@ class RealRegistrySmokeTest(unittest.TestCase):
         out, rc, _ = run_cli(self.reg, "plan", "--active", "ds4")
         self.assertEqual(rc, 0)
         self.assertIn("LEGACY", out)
+
+    def test_companion_entries_have_no_pi_metadata(self):
+        reg = json.loads(self.reg.read_text())
+        companions = [k for k, m in reg["models"].items() if m.get("companion")]
+        self.assertTrue(companions, "registry should define companions")
+        for key in companions:
+            with self.subTest(model=key):
+                model = reg["models"][key]
+                self.assertNotIn("pi", model)
+                self.assertIn("task", model)
 
     def test_registry_quadlets_exist_and_match(self):
         reg = json.loads(self.reg.read_text())

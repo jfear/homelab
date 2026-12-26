@@ -40,10 +40,13 @@ sync host dry_run="0":
     ssh "core@${ip}" "systemctl --user daemon-reload"
     echo "quadlets synced to {{host}}"
 
-# Load one or more models on ivy and unload the others (examples:
+# Load one or more models on ivy and unload the other TEXT models (examples:
 # `just serve ivy deepseek-v41`, `just serve ivy qwen38-flash qwen4`, or
-# legacy `just serve ivy ds4`). Aliases and memory/solo rules live in
-# hosts/<host>/model-registry.json.
+# legacy `just serve ivy ds4`). Companion-class models (asr, embedding,
+# rerank) are persistent: serving text models never stops them, serving only
+# companions never stops the running text model, and they never enter pi
+# models.json. Stop a companion with `just unserve-model`. Aliases and
+# memory/solo rules live in hosts/<host>/model-registry.json.
 # Serve one or more registry models (or legacy ds4) and update pi models.json.
 [group('Services')]
 serve host *models:
@@ -53,7 +56,10 @@ serve host *models:
     ip=$(just ip "{{host}}")
     reg="hosts/{{host}}/model-registry.json"
     models=({{models}})
-    plan=$(python3 scripts/ivy_models.py --registry "$reg" plan --active "${models[@]}")
+    # Units currently active on ivy: plan needs them so resident companions
+    # stay running and count against the memory budget.
+    mapfile -t resident_units < <(ssh "core@${ip}" "systemctl --user list-units --state=active --plain --no-legend" | awk '$1 ~ /\.service$/ {print $1}') || resident_units=()
+    plan=$(python3 scripts/ivy_models.py --registry "$reg" plan --active "${models[@]}" --resident ${resident_units[@]+"${resident_units[@]}"})
 
     stop_units=(); start_units=(); endpoints=(); pi_active=(); legacy_serving=0
     while IFS=$'\t' read -r kind a b; do
@@ -143,13 +149,31 @@ serve host *models:
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
             --out "$HOME/.pi/agent/models.json" --host "$ip" \
             --active "${pi_active[@]}"
-    else
+    elif [ "$legacy_serving" = 1 ]; then
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
             --out "$HOME/.pi/agent/models.json" --host "$ip"
+    else
+        # Companion-only serve: a text model may still be running and the
+        # managed providers.ivy entry stays exactly as it is.
+        echo "companion-only serve; pi models.json unchanged"
     fi
     echo "served on {{host}}: ${models[*]}"
 
-# Unload whatever model is running and clear the managed pi provider.
+# Stop one model or companion without touching the others (companions are
+# never stopped by `just serve`; this is the per-unit stop, e.g.
+# `just unserve-model ivy asr`). Refreshes pi models.json afterwards.
+[group('Services')]
+unserve-model host model:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip=$(just ip "{{host}}")
+    reg="hosts/{{host}}/model-registry.json"
+    unit=$(python3 scripts/ivy_models.py --registry "$reg" unit --alias '{{model}}')
+    ssh "core@${ip}" "systemctl --user stop '$unit'"
+    just models-json "{{host}}"
+    echo "stopped {{model}} ($unit) on {{host}}"
+
+# Unload all models and companions and clear the managed pi provider.
 [group('Services')]
 unserve host:
     #!/usr/bin/env bash

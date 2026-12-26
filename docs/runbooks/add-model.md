@@ -74,6 +74,31 @@ just logs ivy <alias>
 local `~/.pi/agent/models.json`. Open `/model` in pi to reload it. Run
 `just models-json ivy` if units were started/stopped directly.
 
+## Companion models (asr / embedding / rerank)
+
+Companions occupy Gufo's per-task slots next to a text model instead of the
+text slot. They are registered like any model but with `"companion": true`, a
+`"task"` (`asr`, `embedding`, `rerank`) and **no `pi` block** — they never
+enter `~/.pi/agent/models.json`. The current companions are `asr` (:18084,
+`POST /v1/audio/transcriptions`), `embedding` (:18085, `POST /v1/embeddings`)
+and `rerank` (:18086, `POST /v1/rerank`).
+
+Rules enforced by `scripts/ivy_models.py`:
+
+- Companions don't count against `budget.max_models`; at most one companion
+  per task may run.
+- Companion memory always counts against the budget: `just serve` passes the
+  currently-active units on ivy to `plan` (`--resident`), and resident
+  companions join the budget check.
+- `just serve` never stops companions (serving a companion also never stops
+  the running text model; companion-only serves leave `models.json` intact).
+  Use `just unserve-model ivy <alias>` or `just unserve ivy`.
+
+Install weights the same way (`just gufo-install ivy qwen3-asr`,
+`embeddinggemma-2`, `qwen3-reranker-0.6b`), then `just sync ivy` and
+`just serve ivy asr`. The models tree is mounted read-only, so a companion
+must be installed before it can serve.
+
 ## 4. If a second model must be loadable concurrently
 
 Don't stack arbitrary containers on the GPU/RAM. Check the registry budget and

@@ -57,6 +57,9 @@ hosts/ivy/quadlets/containers/gufo-deepseek-v41.container.j2  # deepseek41-q2, :
 hosts/ivy/quadlets/containers/gufo-qwen38-flash.container.j2  # flash-next-q4, :18081
 hosts/ivy/quadlets/containers/gufo-qwen4.container.j2         # qwen4-35b-a3b-q4, :18082
 hosts/ivy/quadlets/containers/gufo-inkling.container.j2       # inkling-2-mini, :18083
+hosts/ivy/quadlets/containers/gufo-asr.container.j2           # qwen3-asr (companion), :18084
+hosts/ivy/quadlets/containers/gufo-embedding.container.j2     # embeddinggemma-2 (companion), :18085
+hosts/ivy/quadlets/containers/gufo-rerank.container.j2        # qwen3-reranker-0.6b (companion), :18086
 hosts/ivy/quadlets/containers/ds4.container.j2                # legacy DS4, :8000
 hosts/ivy/quadlets/containers/ollama.container.j2             # Ollama (example)
 ```
@@ -69,15 +72,26 @@ metadata, stop-list units and memory/pairing rules. Each model unit has **no
 just sync ivy                       # after editing quadlets
 just serve ivy deepseek-v41         # solo planning model
 just serve ivy qwen38-flash qwen4   # implementation + review pair
+just serve ivy asr                  # start the ASR companion (text model untouched)
 just serve ivy ds4                  # legacy single DS4 unit
 just logs ivy qwen4                 # alias resolves to the unit
 just models-json ivy                # refresh pi models.json from active units
-just unserve ivy                    # unload all models
+just unserve-model ivy asr          # stop one model/companion
+just unserve ivy                    # unload all models and companions
 ```
 
 DeepSeek is exclusive; at most two other text models run together under the
-memory budget in the registry. `just serve` validates the set before stopping
-anything, stops non-target units (including legacy DS4), and starts the
+memory budget in the registry. **Companions** (`asr`, `embedding`, `rerank`;
+`"companion": true` in the registry) follow Gufo's per-task slots: they don't
+count against the two-text-model cap, one entry per task may run, they are
+never stopped by `just serve` of other models, they never enter pi
+`models.json`, and their memory counts against the budget alongside whatever
+is served (plan learns the resident set from active units). Stop them with
+`just unserve-model` or `just unserve`.
+
+`just serve` validates the set before stopping
+anything, stops non-target text units (including legacy DS4) unless the
+request is companion-only, and starts the
 targets. For managed Gufo models it waits for `/ready` and updates local
 `~/.pi/agent/models.json` (`providers.ivy`, active models only, per-model
 fixed `baseUrl`); the legacy `ds4` path is fire-and-forget (no `/ready` gate,

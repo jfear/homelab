@@ -101,6 +101,11 @@ def check_registry_quadlets() -> None:
         elif port is not None and int(exec_port.group(1)) != int(port):
             error(f"{key}: registry port {port} != quadlet --port {exec_port.group(1)}")
 
+        # Companion entries (asr/embedding/rerank) have no pi metadata and no
+        # --context flag; unit/container/port checks above still apply.
+        if model.get("companion"):
+            continue
+
         pi = model.get("pi", {})
         ctx = re.search(r"--context\s+(\d+)", text)
         cw = pi.get("contextWindow")

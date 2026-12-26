@@ -32,6 +32,8 @@ Butane/Ignition, Podman quadlets, and just. Start with `README.md` and
 - `just serve <host> <alias...>`, `just unserve ivy`, `just models-json ivy`
   (`just pi-reload`), `just logs ivy <alias>`, `just status <host>`,
   `just wake/off <host>`.
+- `just unserve-model ivy <alias>` — stop one model or companion; `just serve`
+  never stops companions.
 - `just reprovision <host>` / `just verify <host>` — **console access is
   mandatory** (kexec has no firmware fallback).
 - `just first-install <host>`, `just build-general`, `just serve-general`.
@@ -54,6 +56,10 @@ Butane/Ignition, Podman quadlets, and just. Start with `README.md` and
 - Ivy model rules: `deepseek41-q2` is exclusive; at most two other text models
   may run together. Prefer `just serve ivy` (validates the set, blocks on
   `/ready`, refreshes `~/.pi/agent/models.json`).
+- Companion models (`asr` :18084, `embedding` :18085, `rerank` :18086) run
+  beside text models in Gufo per-task slots: outside the two-text-model cap,
+  one per task, never stopped by `just serve`, never in `models.json`, but
+  their memory counts against the budget. See `docs/runbooks/add-model.md`.
 - `.agent-work/` is untracked; keep plans/reviews there.
 - Known deferred issue: `just fetch` still points at the removed
   `docker.io/crazymax/hf-cli` image and cannot pull until replaced.
