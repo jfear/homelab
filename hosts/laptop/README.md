@@ -35,6 +35,12 @@ just bootstrap-toolbox    # create the toolbox + install per-user state (idempot
 toolbox enter homelab-devel
 ```
 
+`dev` — defined in the dotfiles repo at `~/.config/shell/toolbox.sh` — is the
+preferred entry point: it attaches to a fixed zellij session inside the toolbox
+(panes and jobs survive disconnects), and `dev <cmd>` runs one command there.
+The same command works over ssh on dataripper, so there is nothing host-specific
+in it. `DEV_TOOLBOX`/`DEV_IMAGE`/`DEV_SESSION` override the names.
+
 Other hosts run the same `bootstrap.sh` from the laptop: FCOS has no repo
 checkout there, so `just bootstrap-remote <host>` pipes the script over ssh
 into the toolbox on stdin (add `DETACH=1` for a cold run; see

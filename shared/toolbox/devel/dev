@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Attach to the fixed devel zellij session on this host (dataripper flow).
 #
-# Intended as /usr/local/bin/dev on dataripper, deployed via Ignition once
-# hosts/dataripper/dataripper.bu.j2 exists; runnable by hand over ssh too.
+# Deployed as /usr/local/bin/dev on dataripper via Ignition. Day to day the
+# dotfiles function of the same name wins (`~/.config/shell/toolbox.sh` in the
+# dotfiles repo, sourced by bash and zsh): it does the same thing on every
+# machine and also takes `dev <cmd>`. This copy is the recovery path for a
+# freshly reprovisioned host, which has no dotfiles in $HOME yet.
 #
 # Flow: ensure the toolbox container exists, then attach to (or create) the
 # fixed session "dev". toolbox run uses podman exec, and the container's

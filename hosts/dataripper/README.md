@@ -37,10 +37,16 @@ attach to a fixed zellij session that survives disconnects:
    repo checkout, so the recipe pipes `shared/toolbox/devel/bootstrap.sh`
    over ssh on stdin rather than copying it — the script only writes under
    `$HOME`, which is shared into the toolbox.
-3. On dataripper, run `dev` — the script at `shared/toolbox/devel/dev`,
-   inlined into `dataripper.bu.j2` and deployed as `/usr/local/bin/dev`.
-   It creates the toolbox if needed, then
-   `toolbox run -c homelab-devel zellij attach --create dev`.
+3. Run `dev` — defined by the dotfiles snippet `~/.config/shell/toolbox.sh`
+   (dotfiles repo; sourced by zsh through `env.zsh` and by bash through
+   `~/.bashrc` + `~/.bash_profile`, so it exists in the ssh login shell even
+   though zsh is not installed here). It creates the toolbox if needed, then
+   `toolbox run -c homelab-devel zellij attach --create dev`; `dev <cmd>` runs
+   a single command in the toolbox instead.
+   Ignition also deploys the equivalent script as `/usr/local/bin/dev` (from
+   `shared/toolbox/devel/dev`, inlined into `dataripper.bu.j2`). The shell
+   function shadows it day to day; that copy is the recovery path immediately
+   after a reprovision, when dotfiles do not exist yet.
 4. Disconnecting is safe: toolbox containers stay running (the
    init-container watch loop), so the zellij server and session survive.
    A host reboot does not end them gently — dataripper is burst/disposable
