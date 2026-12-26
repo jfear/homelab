@@ -95,6 +95,12 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
   `/ready` gate, never added to `providers.ivy`; `ivy-ds4` stays unchanged
   and any stale managed `providers.ivy` entry is cleared). `just unserve ivy` unloads;
   `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
+  That file is **laptop-owned**: pi clients on other machines have no repo
+  checkout and never read ivy's unit list, so `serve`/`unserve`/`models-json`
+  push the rendered `providers.ivy` to every host in `PI_CLIENTS` (default
+  `dataripper`) best-effort — offline clients are skipped, never fatal. Fetching
+  the client's file first and rendering over it keeps providers it owns, and
+  `just pi-push <client>` runs the same step by hand.
 - DeepSeek V4.1 Flash Q2 (`deepseek41-q2`) is exclusive; at most two other text
   models run together within the registry budget. Official weights are installed
   with `just gufo-install ivy <id>` under `/var/mnt/models/gufo/<id>/`; legacy

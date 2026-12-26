@@ -72,7 +72,9 @@ just logs ivy <alias>
 
 `just serve` validates the budget/solo rules, starts the unit(s) and updates
 local `~/.pi/agent/models.json`. Open `/model` in pi to reload it. Run
-`just models-json ivy` if units were started/stopped directly.
+`just models-json ivy` if units were started/stopped directly. Pi clients on
+other machines (`PI_CLIENTS`, default `dataripper`) get the same
+`providers.ivy` pushed in the step; see `hosts/dataripper/README.md`.
 
 ## Companion models (asr / embedding / rerank)
 

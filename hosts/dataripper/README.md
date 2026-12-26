@@ -52,6 +52,26 @@ the FCOS host itself. `~/.local/bin` (pi, pass-cli) is on `$PATH` via the
 dotfiles zsh env, not `/etc/profile`: `zellij`/`zsh -lc` find those binaries,
 plain `bash -lc` over ssh does not.
 
+## Pi models (ivy provider)
+
+dataripper is a pi **client of ivy** and never hosts models. pi reads
+`~/.pi/agent/models.json`, whose `providers.ivy` entry points at
+`http://<ivy-ip>:<port>/v1`. That file is generated on the laptop from ivy's
+**active units**, and dataripper has no repo checkout, so the laptop pushes it:
+
+- Automatic and best effort: `just serve`, `just unserve` and
+  `just models-json ivy` fan out to every host in `PI_CLIENTS` (default:
+  `dataripper`). An offline dataripper prints a notice and is skipped — it
+  sleeps between bursts, so a sync failure must never fail a serve.
+- By hand: `just pi-push dataripper` (idempotent; prints
+  "already in sync" when nothing changed).
+- The push renders into the client's **own** file, so providers added locally on
+  dataripper survive, while a `just unserve ivy` removes `providers.ivy` there
+  too. Written as temp + rename, since pi may open it at any moment.
+- Opening `/model` in pi reloads the file; no pi restart is needed. Run pi from
+  the toolbox (`dev`), because `node` is image-owned — `~/.local/bin/pi` exists
+  on the FCOS host but has no node to run it there.
+
 ## Git access (no pass-cli here)
 
 The Proton Pass CLI user units (dotfiles/chezmoi) stay on the **laptop**

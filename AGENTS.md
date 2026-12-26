@@ -39,6 +39,10 @@ Butane/Ignition, Podman quadlets, and just. Start with `README.md` and
 - `just first-install <host>`, `just build-general`, `just serve-general`.
 - `just build-toolbox` / `just check-toolbox` / `just bootstrap-toolbox` —
   build, smoke-check, and bootstrap the shared devel toolbox image.
+- `just pi-push [client] [host]` — push the rendered `providers.ivy` into a pi
+  client's `~/.pi/agent/models.json` (idempotent). `serve`, `unserve` and
+  `models-json` fan out to `PI_CLIENTS` (default `dataripper`) and skip hosts
+  that are offline; the client's own providers survive the merge.
 - `just bootstrap-remote <host>` — same bootstrap on a remote host over ssh
   (pipes `bootstrap.sh` on stdin; `DETACH=1` runs it detached logging to
   `~/Scratch/bootstrap.log`).

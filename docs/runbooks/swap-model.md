@@ -43,6 +43,10 @@ Notes:
   `systemctl --user reset-failed <unit>` if start-limit latched) and retry.
 - Opening `/model` in pi reloads `~/.pi/agent/models.json`; no pi restart is
   needed. Existing chat sessions keep their old model until switched.
+- Pi clients on other machines (dataripper) get a copy: `serve`, `unserve` and
+  `models-json` push `providers.ivy` to every host in `PI_CLIENTS` (default
+  `dataripper`) and skip ones that are offline. `just pi-push dataripper` does
+  the same step by hand.
 - `just serve ivy deepseek-v41 qwen4` is rejected (exclusive) and three models
   are rejected (`max_models = 2`) without starting anything.
 - Check what's active:

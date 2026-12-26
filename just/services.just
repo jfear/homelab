@@ -145,17 +145,26 @@ serve host *models:
         exit 1
     fi
 
+    pi_updated=0
     if [ -n "${pi_active[*]:-}" ]; then
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
             --out "$HOME/.pi/agent/models.json" --host "$ip" \
             --active "${pi_active[@]}"
+        pi_updated=1
     elif [ "$legacy_serving" = 1 ]; then
         python3 scripts/ivy_models.py --registry "$reg" render-pi \
             --out "$HOME/.pi/agent/models.json" --host "$ip"
+        pi_updated=1
     else
         # Companion-only serve: a text model may still be running and the
         # managed providers.ivy entry stays exactly as it is.
         echo "companion-only serve; pi models.json unchanged"
+    fi
+
+    # Pi clients on other machines (dataripper) read a copy of the same
+    # providers.ivy. Best effort: they are Wake-on-LAN boxes.
+    if [ "$pi_updated" = 1 ]; then
+        just pi-sync-peers "{{host}}"
     fi
     echo "served on {{host}}: ${models[*]}"
 
@@ -198,6 +207,7 @@ unserve host:
     fi
     python3 scripts/ivy_models.py --registry "$reg" render-pi \
         --out "$HOME/.pi/agent/models.json" --host "$ip"
+    just pi-sync-peers "{{host}}"
 
 # Regenerate local ~/.pi/agent/models.json from active units on ivy.
 [group('AI Models')]
@@ -216,6 +226,63 @@ models-json host:
             --out "$HOME/.pi/agent/models.json" --host "$ip"
     fi
     echo "updated pi models.json from active units on {{host}}"
+    just pi-sync-peers "{{host}}"
+
+# Push the managed providers.ivy into another pi client's ~/.pi/agent/models.json
+# (dataripper by default). Clients have no repo checkout and never read ivy's
+# unit list, so the laptop renders for them. The client's existing file is
+# fetched first and rendered over with the same merge logic as `just
+# models-json`: providers the client owns survive, and a popped providers.ivy
+# (nothing textual served) disappears there too.
+# Push the rendered providers.ivy to a pi client's ~/.pi/agent/models.json.
+[group('AI Models')]
+pi-push client="dataripper" host="ivy":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip=$(just ip "{{host}}")
+    cip=$(just ip "{{client}}")
+    reg="hosts/{{host}}/model-registry.json"
+    # Same active-unit discovery as `models-json` above.
+    mapfile -t units < <(ssh "core@${ip}" "systemctl --user list-units --state=active --plain --no-legend" | awk '$1 ~ /\.service$/ {print $1}')
+    mapfile -t aliases < <(python3 scripts/ivy_models.py --registry "$reg" active-aliases --units ${units[@]+"${units[@]}"})
+
+    remote=$(mktemp) stage=$(mktemp)
+    trap 'rm -f "$remote" "$stage"' EXIT
+    ssh "core@${cip}" 'cat .pi/agent/models.json' >"$remote" 2>/dev/null \
+        || printf '{}\n' >"$remote"
+    cp "$remote" "$stage"
+    if [ "${#aliases[@]}" -gt 0 ]; then
+        python3 scripts/ivy_models.py --registry "$reg" render-pi \
+            --out "$stage" --host "$ip" --active "${aliases[@]}"
+    else
+        python3 scripts/ivy_models.py --registry "$reg" render-pi \
+            --out "$stage" --host "$ip"
+    fi
+    if cmp -s "$remote" "$stage"; then
+        echo "{{client}} pi models.json already in sync"
+        exit 0
+    fi
+    # Write via temp + rename: pi may open the file at any moment.
+    ssh "core@${cip}" \
+        "install -Dm 0644 /dev/stdin .pi/agent/models.json.tmp && mv -f .pi/agent/models.json.tmp .pi/agent/models.json" \
+        <"$stage"
+    echo "pushed pi models.json to {{client}}"
+
+# Best-effort fan-out to every pi client (PI_CLIENTS, default: dataripper).
+# Called by serve / unserve / models-json. An offline client is a notice, not a
+# failure — dataripper sleeps between bursts.
+[private]
+pi-sync-peers host="ivy":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for client in ${PI_CLIENTS:-dataripper}; do
+        cip=$(just ip "$client")
+        if ! ssh -o BatchMode=yes -o ConnectTimeout=3 "core@${cip}" true 2>/dev/null; then
+            echo "pi clients: $client is not reachable; skipped (run 'just pi-push $client' when it is up)"
+            continue
+        fi
+        just pi-push "$client" "{{host}}" || echo "warning: pi-push $client failed" >&2
+    done
 
 # Follow model logs (accepts registry aliases or unit names, including ds4).
 [group('AI Models')]
