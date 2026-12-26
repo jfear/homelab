@@ -3,3 +3,7 @@
 # declare the path so type checkers resolve it too.
 [tool.ty.environment]
 extra-paths = ["scripts"]
+
+# Pyright-based LSP runners read this instead of the ty section.
+[tool.pyright]
+extraPaths = ["scripts"]

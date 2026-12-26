@@ -23,6 +23,26 @@ def fail(message: str, code: int = 2) -> NoReturn:
     raise SystemExit(code)
 
 
+def as_float(value: object, key: str) -> float:
+    """Coerce a registry value to float with a registry-aware error."""
+    if not isinstance(value, (int, float, str)):
+        fail(f"registry value '{key}' must be a number (got {value!r})")
+    try:
+        return float(value)
+    except ValueError:
+        fail(f"registry value '{key}' must be a number (got {value!r})")
+
+
+def as_int(value: object, key: str) -> int:
+    """Coerce a registry value to int with a registry-aware error."""
+    if not isinstance(value, (int, float, str)):
+        fail(f"registry value '{key}' must be an integer (got {value!r})")
+    try:
+        return int(value)
+    except ValueError:
+        fail(f"registry value '{key}' must be an integer (got {value!r})")
+
+
 def load_json(path: Path, *, missing_ok: bool = False) -> dict:
     if not path.exists():
         if missing_ok:
@@ -123,9 +143,9 @@ def validate_active(registry: dict, active: list[str],
     text_targets = [(key, model) for key, model in resolved if not is_companion(model)]
 
     budget = registry.get("budget", {})
-    usable = float(budget.get("usable_gib", 188))
-    reserve = float(budget.get("reserve_gib", 12))
-    max_models = int(budget.get("max_models", 2))
+    usable = as_float(budget.get("usable_gib", 188), "budget.usable_gib")
+    reserve = as_float(budget.get("reserve_gib", 12), "budget.reserve_gib")
+    max_models = as_int(budget.get("max_models", 2), "budget.max_models")
 
     # Residents that stay loaded: companion units are never stopped by serve;
     # a resident text model stays when no text model is requested (starting a
@@ -168,8 +188,9 @@ def check_companion_slots(effective: list[tuple[str, dict]]) -> None:
 
 
 def check_budget(effective: list[tuple[str, dict]], reserve: float, usable: float) -> None:
-    total = sum(float(model.get("budget_gib", 0)) + float(model.get("cache_ram_gib", 0))
-                for _, model in effective)
+    total = sum(as_float(model.get("budget_gib", 0), f"{key}.budget_gib")
+                + as_float(model.get("cache_ram_gib", 0), f"{key}.cache_ram_gib")
+                for key, model in effective)
     if total + reserve > usable:
         detail = ", ".join(
             f"{key}={model.get('budget_gib', 0)}+{model.get('cache_ram_gib', 0)} GiB"
@@ -183,14 +204,15 @@ def check_budget(effective: list[tuple[str, dict]], reserve: float, usable: floa
 
 def model_entry(model: dict, host: str) -> dict:
     pi = model.get("pi", {})
-    port = int(model["port"])
+    ref = str(model.get("served_model_name", "model"))
+    port = as_int(model["port"], f"{ref}.port")
     entry = {
         "id": pi.get("id", model["served_model_name"]),
         "name": pi.get("name", model.get("label", model["served_model_name"])),
         "baseUrl": f"http://{host}:{port}/v1",
         "reasoning": bool(pi.get("reasoning", True)),
-        "contextWindow": int(pi.get("contextWindow", 262144)),
-        "maxTokens": int(pi.get("maxTokens", 32768)),
+        "contextWindow": as_int(pi.get("contextWindow", 262144), f"{ref}.pi.contextWindow"),
+        "maxTokens": as_int(pi.get("maxTokens", 32768), f"{ref}.pi.maxTokens"),
     }
     if pi.get("input"):
         entry["input"] = list(pi["input"])
@@ -283,7 +305,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
     for unit in target_units:
         print(f"START\t{unit}")
     for key, model in resolved:
-        print(f"ENDPOINT\t{key}\t{int(model['port'])}")
+        print(f"ENDPOINT\t{key}\t{as_int(model['port'], f'{key}.port')}")
         if not is_companion(model):
             print(f"PI_ACTIVE\t{key}")
     return 0

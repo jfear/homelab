@@ -97,7 +97,7 @@ def run_cli(registry_path: Path, *argv):
 
 
 def _field(lines, kind, index):
-    return [l.split("\t")[index] for l in lines if l.startswith(kind + "\t")]
+    return [ln.split("\t")[index] for ln in lines if ln.startswith(kind + "\t")]
 
 
 class SyntheticRegistryTest(unittest.TestCase):
@@ -114,13 +114,13 @@ class SyntheticRegistryTest(unittest.TestCase):
     def test_plan_managed_solo(self):
         out, rc, _ = self.run_cli("plan", "--active", "small1")
         self.assertEqual(rc, 0)
-        kinds = [l.split("\t")[0] for l in out.splitlines()]
+        kinds = [ln.split("\t")[0] for ln in out.splitlines()]
         self.assertIn("START", kinds)
         self.assertIn("ENDPOINT", kinds)
         self.assertIn("PI_ACTIVE", kinds)
         self.assertNotIn("LEGACY", kinds)
         self.assertEqual(_field(out.splitlines(), "START", 1), ["gufo-small1.service"])
-        ep = [l.split("\t") for l in out.splitlines() if l.startswith("ENDPOINT")][0]
+        ep = [ln.split("\t") for ln in out.splitlines() if ln.startswith("ENDPOINT")][0]
         self.assertEqual(ep[1:], ["small1", "18081"])
         self.assertEqual(_field(out.splitlines(), "PI_ACTIVE", 1), ["small1"])
 
@@ -244,7 +244,7 @@ class SyntheticRegistryTest(unittest.TestCase):
         out, rc, _ = self.run_cli("plan", "--active", "ds4")
         self.assertEqual(rc, 0)
         lines = out.splitlines()
-        kinds = [l.split("\t")[0] for l in lines]
+        kinds = [ln.split("\t")[0] for ln in lines]
         self.assertIn("LEGACY", kinds)
         self.assertNotIn("ENDPOINT", kinds)
         self.assertNotIn("PI_ACTIVE", kinds)
@@ -257,6 +257,7 @@ class SyntheticRegistryTest(unittest.TestCase):
     def test_plan_legacy_together_rejected(self):
         _, rc, err = self.run_cli("plan", "--active", "ds4", "small1")
         self.assertNotEqual(rc, 0)
+        self.assertIn("legacy", err)
 
     def test_plan_unknown_and_repeat_rejected(self):
         self.assertNotEqual(self.run_cli("plan", "--active", "nope")[1], 0)
