@@ -61,6 +61,16 @@ storage:
         name: core
       mode: 0755
   files:
+    # Systemd lingering for core: an empty file in /var/lib/systemd/linger is
+    # exactly what `loginctl enable-linger core` creates. It keeps
+    # user@1000.service (and with it rootless podman, the toolbox container,
+    # and the zellij server inside) alive after the last SSH session closes —
+    # without it systemd SIGTERMs the container (exit 143) when the laptop
+    # disconnects. /var is wiped on reprovision, so it is declared here rather
+    # than set by hand.
+    - path: /var/lib/systemd/linger/core
+      mode: 0644
+      contents: {}
     - path: /etc/hostname
       mode: 0644
       contents:

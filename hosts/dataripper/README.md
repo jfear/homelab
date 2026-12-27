@@ -47,10 +47,23 @@ attach to a fixed zellij session that survives disconnects:
    `shared/toolbox/devel/dev`, inlined into `dataripper.bu.j2`). The shell
    function shadows it day to day; that copy is the recovery path immediately
    after a reprovision, when dotfiles do not exist yet.
-4. Disconnecting is safe: toolbox containers stay running (the
-   init-container watch loop), so the zellij server and session survive.
-   A host reboot does not end them gently — dataripper is burst/disposable
-   by design.
+4. Disconnecting is safe **only if lingering is enabled**: the toolbox
+   container runs under `user@1000.service` (rootless podman), and without
+   lingering systemd stops the whole user manager (and with it conmon and
+   the container — exit 143/SIGTERM) when the last SSH session closes.
+   Declared in `dataripper.bu.j2` as an empty `/var/lib/systemd/linger/core`
+   (exactly what `loginctl enable-linger core` creates), so it is in place
+   from provisioning and survives every reprovision — no manual step:
+
+   ```sh
+   loginctl show-user core -p Linger   # check: Linger=yes
+   ```
+
+   With lingering on, the init-container watch loop keeps the container up
+   and the zellij server and session survive disconnects. A host reboot
+   still does not end them gently — dataripper is burst/disposable by
+   design — and detached panes lose the forwarded SSH agent when the
+   connection drops (see “Git access” for the deploy key).
 
 zsh is the pane shell via the zellij config (`default_shell "/bin/zsh"`,
 owned by the dotfiles repo at `~/.config/zellij/`); zsh is not installed on

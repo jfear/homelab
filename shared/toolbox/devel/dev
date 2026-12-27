@@ -8,10 +8,12 @@
 # freshly reprovisioned host, which has no dotfiles in $HOME yet.
 #
 # Flow: ensure the toolbox container exists, then attach to (or create) the
-# fixed session "dev". toolbox run uses podman exec, and the container's
-# init-container watch loop keeps it running, so the zellij server survives
-# ssh disconnects — but not a host reboot (dataripper is burst/disposable by
-# design). The pane shell is zsh via the zellij config (default_shell), which
+# fixed session "dev". toolbox run uses podman exec; the zellij server
+# survives ssh disconnects only if the user has systemd lingering enabled
+# (loginctl enable-linger core) — without it, the last session closing stops
+# user@1000 and SIGTERMs the container (exit 143). With lingering on, the
+# container's init-container watch loop keeps it running. Neither survives a
+# host reboot (dataripper is burst/disposable by design). The pane shell is zsh via the zellij config (default_shell), which
 # lives in the dotfiles repo under ~/.config/zellij/; zsh is not installed on
 # the FCOS host itself.
 set -euo pipefail
