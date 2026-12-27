@@ -367,6 +367,175 @@ class SyntheticRegistryTest(unittest.TestCase):
         self.assertIn("ivy-ds4", prov)
 
 
+def facts(units, *, now=1_800_000_000, mem=None, rss=None, states=None,
+          host="ivy"):
+    """Build the tab-separated fact stream the `just model-ps` recipe pipes in.
+
+    `units` maps a systemd unit name to its cgroup byte count; `states` may mark
+    a unit `activating` (still loading) and `rss` gives Gufo's own rss_mib.
+    """
+    lines = [f"HOST\t{host}", f"NOW\t{now}"]
+    for key, value in (mem or {"MemTotal": 201_873_354_752,
+                               "MemFree": 30_000_000_000,
+                               "Cached": 30_000_000_000,
+                               "Buffers": 0,
+                               "SReclaimable": 500_000_000,
+                               "MemAvailable": 60_000_000_000}).items():
+        lines.append(f"MEM\t{key}\t{value}")
+    for unit, cgroup in units.items():
+        state = (states or {}).get(unit, "active")
+        lines.append(f"UNIT\t{unit}\t{now - 600}\t{cgroup}\t{state}")
+        if rss and unit in rss:
+            lines.append(f"RSS\t{unit}\t{rss[unit]}")
+    return "\n".join(lines) + "\n"
+
+
+class PsReportTest(unittest.TestCase):
+    """`just model-ps` joins host facts with the registry; no network probing."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.reg = Path(self.td.name) / "registry.json"
+        self.reg.write_text(json.dumps(make_registry()))
+        self.facts_file = Path(self.td.name) / "facts.tsv"
+
+    def run_ps(self, body, *argv):
+        self.facts_file.write_text(body)
+        return run_cli(self.reg, "ps", "--facts", str(self.facts_file),
+                       "--host", "10.0.0.1", "--no-probe", *argv)
+
+    def rows(self, body):
+        out, rc, _ = self.run_ps(body, "--json")
+        self.assertEqual(rc, 0)
+        return json.loads(out)
+
+    # ---- facts parsing ----
+    def test_parse_ps_facts_shapes(self):
+        parsed = ivy_models.parse_ps_facts(
+            facts({"gufo-small1.service": 1234}, rss={"gufo-small1.service": 900}))
+        self.assertEqual(parsed["host"], "ivy")
+        self.assertEqual(parsed["now"], 1_800_000_000)
+        self.assertEqual(parsed["mem"]["MemTotal"], 201_873_354_752)
+        self.assertEqual(parsed["units"]["gufo-small1.service"]["cgroup_bytes"], 1234)
+        self.assertEqual(parsed["units"]["gufo-small1.service"]["state"], "active")
+        # rss_mib arrives in MiB and is stored as bytes.
+        self.assertEqual(parsed["rss"]["gufo-small1.service"], 900 * 1024 * 1024)
+
+    def test_parse_ps_facts_tolerates_garbage(self):
+        # systemd prints '' / '[not set]' for unset properties; short lines and
+        # unknown kinds must not crash the report.
+        parsed = ivy_models.parse_ps_facts(
+            "UNIT\nJUNK\tstuff\nUNIT\tx.service\tabc\t[not set]\n")
+        self.assertEqual(parsed["units"]["x.service"]["since_epoch"], 0)
+        self.assertEqual(parsed["units"]["x.service"]["cgroup_bytes"], 0)
+        self.assertEqual(parsed["units"]["x.service"]["state"], "active")
+
+    # ---- rows ----
+    def test_ps_lists_only_loaded_units(self):
+        report = self.rows(facts({"gufo-small1.service": 1 << 30,
+                                  "gufo-asr1.service": 1 << 24}))
+        self.assertEqual([m["alias"] for m in report["models"]], ["small1", "asr1"])
+        self.assertEqual([m["class"] for m in report["models"]], ["text", "companion"])
+        # reserved = budget_gib + cache_ram_gib, the same sum check_budget enforces
+        self.assertEqual([m["reserved_gib"] for m in report["models"]], [48.0, 6.0])
+
+    def test_ps_prefers_gufo_rss_over_cgroup(self):
+        body = facts({"gufo-small1.service": 4 << 30},
+                     rss={"gufo-small1.service": 900})
+        model = self.rows(body)["models"][0]
+        self.assertEqual(model["rss_source"], "gufo")
+        self.assertEqual(model["rss_bytes"], 900 * 1024 * 1024)
+
+    def test_ps_falls_back_to_cgroup_rss(self):
+        model = self.rows(facts({"gufo-small1.service": 4 << 30}))["models"][0]
+        self.assertEqual(model["rss_source"], "cgroup")
+        self.assertEqual(model["rss_bytes"], 4 << 30)
+
+    def test_ps_marks_activating_units_as_loading(self):
+        body = facts({"gufo-small1.service": 1 << 30},
+                     states={"gufo-small1.service": "activating"})
+        report = self.rows(body)
+        self.assertEqual(report["models"][0]["state"], "loading")
+        self.assertTrue(any("still loading" in line for line in report["summary"]))
+
+    def test_ps_legacy_unit_is_reported_not_dropped(self):
+        body = facts({"gufo-small1.service": 1 << 30, "ds4.service": 1 << 27})
+        report = self.rows(body)
+        legacy = [m for m in report["models"] if m["class"] == "legacy"]
+        self.assertEqual([m["alias"] for m in legacy], ["ds4"])
+        self.assertTrue(any("legacy unit" in w for w in report["warnings"]),
+                        report["warnings"])
+
+    def test_ps_unmanaged_unit_warns(self):
+        body = facts({"gufo-small1.service": 1 << 30, "weird.service": 1 << 20})
+        report = self.rows(body)
+        self.assertEqual(report["models"][-1]["class"], "unmanaged")
+        self.assertIn("weird.service is loaded but not in the registry",
+                      report["warnings"])
+
+    # ---- summary and policy warnings ----
+    def test_ps_summary_memory_math(self):
+        body = facts({"gufo-small1.service": 1 << 30})
+        summary = "\n".join(self.rows(body)["summary"])
+        # used mirrors `free`: total - free - buffers - cached - reclaimable
+        self.assertIn("loaded        1 text (cap 2), 0 companion", summary)
+        self.assertIn("reserved      48 GiB + 12 GiB reserve of 188 GiB usable",
+                      summary)
+        self.assertIn("host memory", summary)
+
+    def test_ps_warns_over_text_cap(self):
+        body = facts({f"gufo-small{i}.service": 1 << 30 for i in (1, 2, 3)})
+        warnings = self.rows(body)["warnings"]
+        self.assertIn("3 text models loaded; cap is 2", warnings)
+
+    def test_ps_warns_exclusive_alongside_another(self):
+        body = facts({"gufo-big.service": 1 << 30, "gufo-small1.service": 1 << 30})
+        warnings = self.rows(body)["warnings"]
+        self.assertTrue(any("exclusive" in w for w in warnings), warnings)
+
+    def test_ps_warns_over_budget(self):
+        # 156 + 48 + 48 = 252 GiB reserved, far past 188 - 12 GiB usable.
+        body = facts({"gufo-big.service": 1 << 30,
+                      "gufo-small1.service": 1 << 30,
+                      "gufo-small2.service": 1 << 30})
+        warnings = self.rows(body)["warnings"]
+        self.assertTrue(any("exceeds the" in w for w in warnings), warnings)
+
+    def test_ps_warns_duplicate_companion_task(self):
+        body = facts({"gufo-asr1.service": 1 << 20, "gufo-asr2.service": 1 << 20})
+        warnings = self.rows(body)["warnings"]
+        self.assertIn("companion task 'asr' occupied 2 times", warnings)
+
+    # ---- text rendering ----
+    def test_ps_text_table_and_empty_state(self):
+        out, rc, _ = self.run_ps(facts({"gufo-small1.service": 1 << 30}))
+        self.assertEqual(rc, 0)
+        self.assertIn("running models on ivy (10.0.0.1)", out)
+        header, *body = out.splitlines()[1:]
+        self.assertIn("ALIAS", header)
+        self.assertTrue(any("small1" in line for line in body))
+
+        out, rc, _ = self.run_ps(facts({}))
+        self.assertEqual(rc, 0)
+        self.assertIn("none", out)
+        self.assertIn("just serve ivy", out)
+
+    def test_ps_ready_state_mapping(self):
+        self.assertEqual(ivy_models.ps_ready_state("ok"), "ready")
+        self.assertEqual(ivy_models.ps_ready_state("http 404"), "no /ready")
+        self.assertEqual(ivy_models.ps_ready_state("unreachable"), "unreachable")
+
+    def test_human_formatters(self):
+        self.assertEqual(ivy_models.human_gib(512 * 1024 * 1024), "512 MiB")
+        self.assertEqual(ivy_models.human_gib(int(4.5 * 1024 ** 3)), "4.5 GiB")
+        self.assertEqual(ivy_models.human_gib(104 * 1024 ** 3), "104 GiB")
+        self.assertEqual(ivy_models.human_duration(45), "45s")
+        self.assertEqual(ivy_models.human_duration(45 * 60), "45m")
+        self.assertEqual(ivy_models.human_duration(3 * 3600), "3h00m")
+        self.assertEqual(ivy_models.human_duration(50 * 3600), "2d02h")
+
+
 class RealRegistrySmokeTest(unittest.TestCase):
     """Catch drift in the committed hosts/ivy/model-registry.json."""
 
@@ -395,6 +564,14 @@ class RealRegistrySmokeTest(unittest.TestCase):
                 model = reg["models"][key]
                 self.assertNotIn("pi", model)
                 self.assertIn("task", model)
+
+    def test_model_ps_on_real_registry(self):
+        # The recipe's own path: facts in, text report out, without probing.
+        out, rc, err = run_cli(self.reg, "ps",
+                               "--facts", str(Path("/dev/null")),
+                               "--host", "10.0.0.1", "--no-probe")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("running models on", out)
 
     def test_registry_quadlets_exist_and_match(self):
         reg = json.loads(self.reg.read_text())

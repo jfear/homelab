@@ -2,8 +2,9 @@
 """Model registry helpers for ivy's Gufo quadlets and pi models.json.
 
 Reads hosts/ivy/model-registry.json, validates solo/pair memory policy, maps
-aliases to systemd units, and generates the managed `providers.ivy` fragment
-in the local ~/.pi/agent/models.json without touching unrelated providers.
+aliases to systemd units, generates the managed `providers.ivy` fragment in the
+local ~/.pi/agent/models.json without touching unrelated providers, and renders
+the `just model-ps` report of what is currently loaded and what it costs.
 """
 
 from __future__ import annotations
@@ -14,13 +15,26 @@ import json
 import os
 import sys
 import tempfile
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import NoReturn
+
+GIB = 1024 ** 3
+MIB = 1024 ** 2
 
 
 def fail(message: str, code: int = 2) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(code)
+
+
+def to_int(value: object, default: int = 0) -> int:
+    """Lenient int for host facts: systemd prints '' / '[not set]' for unset."""
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return default
 
 
 def as_float(value: object, key: str) -> float:
@@ -354,6 +368,349 @@ def cmd_active_aliases(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- running-model report (`just model-ps`) ------------------------------------
+#
+# The recipe collects raw facts over ssh (unit state, cgroup memory, the RSS
+# number Gufo logs itself, podman health, /proc/meminfo) as tab-separated
+# lines; this command joins them with the registry and prints the table. Keeping
+# the join here means the budget/policy numbers shown are the same ones
+# `plan` enforces, and the formatting stays unit-testable.
+
+def parse_ps_facts(text: str) -> dict:
+    """Parse the `key\tfield\t...` lines emitted by the model-ps recipe."""
+    facts: dict = {"host": "", "now": 0, "mem": {}, "units": {},
+                   "rss": {}, "health": {}}
+    for line in text.splitlines():
+        parts = line.split("\t")
+        kind = parts[0].strip()
+        if kind == "HOST" and len(parts) > 1:
+            facts["host"] = parts[1].strip()
+        elif kind == "NOW" and len(parts) > 1:
+            facts["now"] = to_int(parts[1])
+        elif kind == "MEM" and len(parts) > 2:
+            facts["mem"][parts[1].strip()] = to_int(parts[2])
+        elif kind == "UNIT" and len(parts) > 3:
+            facts["units"][parts[1].strip()] = {
+                "since_epoch": to_int(parts[2]),
+                "cgroup_bytes": to_int(parts[3]),
+                # 'active', or 'activating' while a model is still loading.
+                "state": (parts[4].strip() if len(parts) > 4 else "active"),
+            }
+        elif kind == "RSS" and len(parts) > 2:
+            facts["rss"][parts[1].strip()] = to_int(parts[2]) * MIB
+    return facts
+
+
+def human_gib(value: float) -> str:
+    """Render bytes readably: GiB for weights, MiB so a small RSS is not 0.0."""
+    gib = value / GIB
+    if gib < 1:
+        return f"{value / MIB:.0f} MiB"
+    return f"{gib:.0f} GiB" if gib >= 10 else f"{gib:.1f} GiB"
+
+
+def human_duration(seconds: int) -> str:
+    """Coarse uptime: a model load takes minutes, so seconds rarely matter."""
+    if seconds < 0:
+        seconds = 0
+    if seconds < 90:
+        return f"{seconds}s"
+    minutes = seconds // 60
+    if minutes < 90:
+        return f"{minutes}m"
+    hours, rest = divmod(minutes, 60)
+    if hours < 48:
+        return f"{hours}h{rest:02d}m"
+    days, hours = divmod(hours, 24)
+    return f"{days}d{hours:02d}h"
+
+
+def probe_endpoint(host: str, port: int, path: str, *,
+                   timeout: float = 4.0) -> tuple[str, str]:
+    """GET http://host:port/path, returning (state, body) without raising.
+
+    Ports are published on the LAN address only (pasta binds host-ip:port), so
+    the probe must target that address — 127.0.0.1 never listens on ivy. The
+    target is a registry port on a host from the local inventory, never a
+    caller-supplied URL, and only GET is issued.
+    """
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}{path}",
+                                    timeout=timeout) as response:
+            return "ok", response.read(65536).decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        # A server that answers with 404 is up but has no such route (legacy
+        # DS4 has no /ready); report it instead of calling the model down.
+        return f"http {error.code}", ""
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return "unreachable", ""
+
+
+def served_model_id(host: str, port: int, *, timeout: float = 4.0) -> str:
+    """Model id reported by /v1/models, or '' when the endpoint is unusable."""
+    state, body = probe_endpoint(host, port, "/v1/models", timeout=timeout)
+    if state != "ok":
+        return ""
+    try:
+        data = json.loads(body).get("data") or []
+    except (json.JSONDecodeError, AttributeError):
+        return ""
+    return str(data[0].get("id", "")) if data else ""
+
+
+def ps_ready_state(state: str) -> str:
+    """Map a probe state to the READY column value."""
+    if state == "ok":
+        return "ready"
+    # A 404 means the server is up but has no /ready route (legacy DS4).
+    return "no /ready" if state.startswith("http 404") else state
+
+
+def ps_row(key: str, model: dict, info: dict, facts: dict, host: str,
+           *, probe: bool) -> dict:
+    """Build one report row for a loaded registry model."""
+    unit = str(model["unit"])
+    rss_gufo = facts["rss"].get(unit, 0)
+    port = as_int(model["port"], f"{key}.port")
+    loading = info.get("state", "active") != "active"
+    # The quadlets set Notify=healthy, so an active unit already passed its
+    # health check; `activating` means the weights are still coming in.
+    ready = "loading" if loading else ""
+    served = ""
+    if probe:
+        state, _ = probe_endpoint(host, port, "/ready")
+        probed = ps_ready_state(state)
+        if probed == "ready" or not loading:
+            ready = probed
+        served = served_model_id(host, port)
+    return {
+        "alias": key,
+        "class": "companion" if is_companion(model) else "text",
+        "unit": unit,
+        "port": port,
+        "up_seconds": max(0, facts["now"] - info["since_epoch"]) if facts["now"] else 0,
+        "rss_bytes": rss_gufo or info["cgroup_bytes"],
+        # Gufo logs its own rss_mib; fall back to the cgroup counter (marked ~).
+        "rss_source": "gufo" if rss_gufo else "cgroup",
+        "reserved_gib": (as_float(model.get("budget_gib", 0), f"{key}.budget_gib")
+                         + as_float(model.get("cache_ram_gib", 0),
+                                    f"{key}.cache_ram_gib")),
+        "state": "loading" if loading else "active",
+        "ready": ready,
+        "model_id": served or str(model.get("served_model_name", "")),
+        "reported_id": served,
+    }
+
+
+def ps_rows(registry: dict, facts: dict, host: str, *, probe: bool = True
+            ) -> list[dict]:
+    """One row per loaded registry model, then any unmanaged/legacy leftovers."""
+    units = facts["units"]
+    now = facts["now"]
+    rows = [ps_row(key, model, units[str(model["unit"])], facts, host, probe=probe)
+            for key, model in registry["models"].items()
+            if model.get("unit") and str(model["unit"]) in units]
+
+    managed = {str(model.get("unit")) for model in registry["models"].values()}
+    for unit, info in units.items():
+        if unit in managed:
+            continue
+        # Active but not a managed model: a legacy unit (ds4) or drift. Shown so
+        # `just model-ps` never hides memory that `plan` would have accounted.
+        legacy = legacy_unit_alias(registry, unit)
+        rows.append({
+            "alias": legacy or unit.removesuffix(".service"),
+            "class": "legacy" if legacy else "unmanaged",
+            "unit": unit,
+            "port": 0,
+            "up_seconds": max(0, now - info["since_epoch"]) if now else 0,
+            "rss_bytes": facts["rss"].get(unit, 0) or info["cgroup_bytes"],
+            "rss_source": "cgroup",
+            "reserved_gib": 0.0,
+            "state": info.get("state", "active"),
+            "ready": "",
+            "model_id": "legacy unit (no registry entry)" if legacy
+                        else "(not in registry)",
+            "reported_id": "",
+        })
+    return rows
+
+
+def legacy_unit_alias(registry: dict, unit: str) -> str:
+    """Inverse of legacy.aliases: unit name back to `ds4`."""
+    for alias, legacy_unit in legacy_aliases(registry).items():
+        if legacy_unit == unit:
+            return alias
+    return ""
+
+
+def ps_warnings(registry: dict, rows: list[dict]) -> list[str]:
+    """Policy violations visible in the loaded set.
+
+    Mirrors what `plan` refuses before a serve, but as warnings: the report is
+    read-only, so it must not abort when a host has drifted (for instance a
+    legacy unit that is still loaded next to a Gufo model).
+    """
+    budget = registry.get("budget", {})
+    usable = as_float(budget.get("usable_gib", 188), "budget.usable_gib")
+    reserve = as_float(budget.get("reserve_gib", 12), "budget.reserve_gib")
+    max_models = as_int(budget.get("max_models", 2), "budget.max_models")
+
+    text = [row for row in rows if row["class"] == "text"]
+    reserved = sum(row["reserved_gib"] for row in rows)
+    warnings: list[str] = []
+
+    if reserved + reserve > usable:
+        warnings.append(f"reserved {reserved:g} GiB exceeds the "
+                        f"{usable - reserve:g} GiB budget")
+    if len(text) > max_models:
+        warnings.append(f"{len(text)} text models loaded; cap is {max_models}")
+
+    if len(text) > 1:
+        exclusive = [row["alias"] for row in text if
+                     registry["models"].get(row["alias"], {}).get("exclusive")]
+        if exclusive:
+            warnings.append("exclusive model(s) running alongside another: "
+                            f"{', '.join(exclusive)}")
+
+    # Companion tasks are a one-per-slot resource, counted the way
+    # check_companion_slots() does before a serve.
+    tasks: dict[str, int] = {}
+    for row in rows:
+        if row["class"] != "companion":
+            continue
+        task = str(registry["models"].get(row["alias"], {}).get("task", row["alias"]))
+        tasks[task] = tasks.get(task, 0) + 1
+    warnings += [f"companion task '{task}' occupied {count} times"
+                 for task, count in sorted(tasks.items()) if count > 1]
+
+    return warnings + ps_row_warnings(registry, rows)
+
+
+def ps_row_warnings(registry: dict, rows: list[dict]) -> list[str]:
+    """Per-row drift: wrong model id, unaccounted units, dead endpoints."""
+    warnings: list[str] = []
+    for row in rows:
+        model = registry["models"].get(row["alias"])
+        if model and row["reported_id"] and row["reported_id"] != \
+                str(model.get("served_model_name", "")):
+            warnings.append(f"{row['alias']} serves {row['reported_id']!r}, "
+                            f"registry says {model.get('served_model_name')!r}")
+        if row["class"] == "legacy":
+            # Legacy units are stopped by serve/unserve but carry no budget,
+            # so memory they hold is invisible to `plan`.
+            warnings.append(f"{row['alias']} ({row['unit']}) is a legacy unit: "
+                            f"loaded, but not counted in the budget")
+        elif row["class"] == "unmanaged":
+            warnings.append(f"{row['unit']} is loaded but not in the registry")
+        elif row["state"] != "loading" and row["ready"] in ("unreachable",
+                                                            "no /ready"):
+            # A loaded unit whose endpoint does not answer is why pi calls fail.
+            warnings.append(f"{row['alias']} port {row['port']} {row['ready']}")
+    return warnings
+
+
+def ps_summary(registry: dict, facts: dict, rows: list[dict]) -> tuple[list[str], list[str]]:
+    """Return (summary lines, warnings) for the loaded set."""
+    budget = registry.get("budget", {})
+    usable = as_float(budget.get("usable_gib", 188), "budget.usable_gib")
+    reserve = as_float(budget.get("reserve_gib", 12), "budget.reserve_gib")
+    max_models = as_int(budget.get("max_models", 2), "budget.max_models")
+
+    text = [row for row in rows if row["class"] == "text"]
+    companions = [row for row in rows if row["class"] == "companion"]
+    reserved = sum(row["reserved_gib"] for row in rows)
+
+    mem = facts["mem"]
+    total = mem.get("MemTotal", 0)
+    available = mem.get("MemAvailable", 0)
+    # `free`'s definition: everything not free and not (re)claimable cache.
+    used = total - mem.get("MemFree", 0) - mem.get("Buffers", 0) \
+        - mem.get("Cached", 0) - mem.get("SReclaimable", 0)
+
+    loading = sum(1 for row in rows if row["state"] == "loading")
+    lines = [
+        f"loaded        {len(text)} text (cap {max_models}), "
+        f"{len(companions)} companion"
+        + (f" ({loading} still loading)" if loading else ""),
+        f"reserved      {reserved:g} GiB + {reserve:g} GiB reserve "
+        f"of {usable:g} GiB usable",
+    ]
+    if total:
+        lines.append(f"host memory   {human_gib(used)} used, "
+                     f"{human_gib(available)} available of {human_gib(total)}")
+    return lines, ps_warnings(registry, rows)
+
+
+PS_HEADERS = ("ALIAS", "CLASS", "PORT", "UP", "RSS", "RESERVED", "READY", "MODEL")
+
+PS_NOTES = ("notes         RSS is the server's own resident set (~ marks the "
+            "cgroup fallback);\n              quantised weights sit in pinned "
+            "unified memory, so host used/available\n              is the real "
+            "headroom signal on Strix Halo.")
+
+
+def ps_table(rows: list[dict]) -> list[list[str]]:
+    """Render rows into aligned cell lists under PS_HEADERS."""
+    return [[row["alias"],
+             row["class"],
+             str(row["port"]) if row["port"] else "-",
+             human_duration(row["up_seconds"]),
+             # RSS '~' = cgroup counter (no rss_mib in that unit's log).
+             human_gib(row["rss_bytes"]) + ("~" if row["rss_source"] == "cgroup" else ""),
+             # Legacy/unmanaged units have no registry reservation to compare.
+             "-" if row["class"] in ("legacy", "unmanaged")
+             else f"{row['reserved_gib']:g} GiB",
+             # READY '-' = no probe: --no-probe, or a unit with no known port.
+             row["ready"] or "-",
+             row["model_id"]] for row in rows]
+
+
+def cmd_ps(args: argparse.Namespace) -> int:
+    registry = load_registry(args.registry)
+    raw = sys.stdin.read() if args.facts == "-" else Path(args.facts).read_text()
+    facts = parse_ps_facts(raw)
+    host = args.host or facts["host"]
+    rows = ps_rows(registry, facts, host, probe=not args.no_probe)
+    summary, warnings = ps_summary(registry, facts, rows)
+
+    if args.json:
+        print(json.dumps({
+            "host": facts["host"], "address": host,
+            "models": [{k: v for k, v in row.items()
+                        if k not in ("reported_id", "unit")} for row in rows],
+            "summary": summary,
+            "warnings": warnings,
+        }, indent=2))
+        return 0
+
+    name = facts["host"]
+    where = name if not host or name == host else f"{name} ({host})"
+    print(f"running models on {where or 'the host'}")
+    if not rows:
+        print(f"  none — start one with `just serve {name or '<host>'} <alias>`")
+        return 0
+
+    table = ps_table(rows)
+    widths = [max(len(header), *(len(row[i]) for row in table))
+              for i, header in enumerate(PS_HEADERS)]
+    lines = ["  ".join(h.ljust(widths[i]) for i, h in enumerate(PS_HEADERS))]
+    lines += ["  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row))
+              for row in table]
+    for line in lines:
+        print(f"  {line}")
+
+    print()
+    for line in summary:
+        print(line)
+    print(PS_NOTES)
+    if warnings:
+        print()
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
+    return 0
+
+
 def cmd_render_pi(args: argparse.Namespace) -> int:
     registry = load_registry(args.registry)
     provider_id = str(registry.get("provider", {}).get("id", "ivy"))
@@ -411,6 +768,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("active-aliases", help="map active systemd unit names back to registry aliases")
     p.add_argument("--units", nargs="*", default=[])
     p.set_defaults(func=cmd_active_aliases)
+
+    p = sub.add_parser("ps", help="render the `just model-ps` report from host facts on stdin")
+    p.add_argument("--facts", default="-",
+                   help="tab-separated host facts (HOST/NOW/MEM/UNIT/RSS/HEALTH lines); "
+                        "'-' reads stdin, which is how the recipe pipes them")
+    p.add_argument("--host", default="", help="LAN address to probe (default: facts HOST field)")
+    p.add_argument("--no-probe", action="store_true",
+                   help="skip the /ready and /v1/models probes (offline, or when the "
+                        "report is generated without LAN access)")
+    p.add_argument("--json", action="store_true", help="machine-readable output")
+    p.set_defaults(func=cmd_ps)
 
     p = sub.add_parser("render-pi", help="atomically write the managed providers.ivy fragment")
     p.add_argument("--out", type=Path, required=True)

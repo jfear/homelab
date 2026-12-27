@@ -95,6 +95,15 @@ Reference example: `hosts/toot/toot.bu.j2` (uptime-kuma).
   `/ready` gate, never added to `providers.ivy`; `ivy-ds4` stays unchanged
   and any stale managed `providers.ivy` entry is cleared). `just unserve ivy` unloads;
   `just logs ivy <alias>` follows; `just models-json ivy` refreshes.
+- `just model-ps [host]` is the read-only view of that state: it collects unit
+  state, cgroup memory, the `rss_mib` Gufo logs per request, and `/proc/meminfo`
+  over ssh, joins them with the registry, probes `/ready` and `/v1/models` on the
+  LAN address, and warns (on stderr) about budget/policy violations, loaded
+  units missing from the registry, and a served model id that differs from the
+  registry. Per-model RSS is the server's resident set only — quantised weights
+  are pinned unified memory on Strix Halo, so the host used/available line is
+  what shows real headroom. `JSON=1` gives machine output, `NO_PROBE=1` skips
+  the HTTP probes.
   That file is **laptop-owned**: pi clients on other machines have no repo
   checkout and never read ivy's unit list, so `serve`/`unserve`/`models-json`
   push the rendered `providers.ivy` to every host in `PI_CLIENTS` (default

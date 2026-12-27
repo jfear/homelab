@@ -119,6 +119,7 @@ just sync ivy --dry-run                            # preview quadlet changes
 just serve ivy deepseek-v41                        # solo Gufo DeepSeek Q2
 just serve ivy qwen38-flash qwen4                  # allowed pair (implementation + review)
 just serve ivy ds4                                 # legacy DS4 single unit (fire-and-forget)
+just model-ps ivy                                 # what is loaded now, and the memory it costs
 just models-json ivy                              # refresh pi models.json from active units
 just pi-push dataripper                           # push providers.ivy to a pi client (auto on serve)
 just push-image dataripper                        # ship the devel toolbox image to a host

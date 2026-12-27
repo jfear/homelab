@@ -1,4 +1,8 @@
 # Deploy quadlets to a host and manage AI model lifecycle.
+#
+# Recipe placement: `sync`/`status` are host-level and live in the Services
+# group; the model lifecycle recipes (serve, unserve, unserve-model) and the
+# read-only views (model-ps, models-json, pi-push, logs) are AI Models.
 
 # --delete makes the remote directory repo-managed: anything not rendered is
 # removed. LAN binds come from the rendered units, so nothing is substituted on
@@ -48,7 +52,7 @@ sync host dry_run="0":
 # models.json. Stop a companion with `just unserve-model`. Aliases and
 # memory/solo rules live in hosts/<host>/model-registry.json.
 # Serve one or more registry models (or legacy ds4) and update pi models.json.
-[group('Services')]
+[group('AI Models')]
 serve host *models:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -171,7 +175,7 @@ serve host *models:
 # Stop one model or companion without touching the others (companions are
 # never stopped by `just serve`; this is the per-unit stop, e.g.
 # `just unserve-model ivy asr`). Refreshes pi models.json afterwards.
-[group('Services')]
+[group('AI Models')]
 unserve-model host model:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -183,7 +187,7 @@ unserve-model host model:
     echo "stopped {{model}} ($unit) on {{host}}"
 
 # Unload all models and companions and clear the managed pi provider.
-[group('Services')]
+[group('AI Models')]
 unserve host:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -283,6 +287,68 @@ pi-sync-peers host="ivy":
         fi
         just pi-push "$client" "{{host}}" || echo "warning: pi-push $client failed" >&2
     done
+
+# What is loaded, and what it costs: one row per loaded model unit with uptime,
+# resident set, registry reservation, a /ready probe, and the model id the
+# server actually reports. A mismatch with the registry, a budget or policy
+# violation, or a loaded unit that is not in the registry, is a warning on
+# stderr. Units still starting show READY=loading (the quadlets use
+# Notify=healthy, so `active` already means the health check passed).
+#
+# RSS is the inference server's own resident set (Gufo logs rss_mib; `~` marks
+# the cgroup fallback for units that log none). Quantised weights live in
+# pinned unified memory on Strix Halo, so per-model RSS stays far below the
+# reservation — the host used/available line is the real headroom signal.
+# Show loaded models with memory use (JSON=1 machine output; NO_PROBE=1 skips probes).
+[group('AI Models')]
+model-ps host="ivy":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ip=$(just ip "{{host}}")
+    [ -n "$ip" ] || { echo "set hosts.{{host}}.ip in secrets/inventory.toml"; exit 1; }
+    reg="hosts/{{host}}/model-registry.json"
+    # Only units this repo can load (managed + legacy) are queried, so unrelated
+    # user services never show up as models.
+    mapfile -t units < <(python3 scripts/ivy_models.py --registry "$reg" stop-list)
+    unit_args=$(printf '%q ' "${units[@]}")
+    facts=$(ssh "core@${ip}" "bash -s -- $unit_args" <<'REMOTE'
+    set -uo pipefail
+    printf 'HOST\t%s\n' "$(hostnamectl --static 2>/dev/null || hostname)"
+    printf 'NOW\t%s\n' "$(date +%s)"
+    awk '/^(MemTotal|MemFree|Buffers|Cached|SReclaimable|MemAvailable):/ { gsub(":", "", $1); printf "MEM\t%s\t%d\n", $1, $2 * 1024 }' /proc/meminfo
+    # One systemctl round-trip for every candidate unit. `activating` is included:
+    # a model load takes minutes and is worth seeing rather than reporting as idle.
+    loaded=$(systemctl --user show "$@" --no-pager -p Id -p ActiveState \
+        -p ExecMainStartTimestamp -p MemoryCurrent 2>/dev/null | awk '
+            BEGIN { RS = ""; FS = "\n" }
+            {
+                id = ""; state = ""; start = ""; mem = ""
+                for (i = 1; i <= NF; i++) {
+                    key = $i; sub(/=.*/, "", key); val = $i; sub(/^[^=]*=/, "", val)
+                    if (key == "Id") id = val
+                    else if (key == "ActiveState") state = val
+                    else if (key == "ExecMainStartTimestamp") start = val
+                    else if (key == "MemoryCurrent") mem = val
+                }
+                if ((state == "active" || state == "activating") && id != "")
+                    print id "\t" start "\t" mem "\t" state
+            }')
+    while IFS=$'\t' read -r id start mem state; do
+        [ -n "${id:-}" ] || continue
+        epoch=$(date -d "$start" +%s 2>/dev/null || echo 0)
+        printf 'UNIT\t%s\t%s\t%s\t%s\n' "$id" "$epoch" "${mem:-0}" "${state:-active}"
+        # rss_mib=<MiB> on every served request is the only per-model number Gufo
+        # exposes (no /metrics route); the newest logged line wins.
+        rss=$(journalctl --user -u "$id" --no-pager -n 300 -o cat 2>/dev/null \
+            | grep -oE 'rss_mib=[0-9]+' | tail -n 1 | cut -d= -f2)
+        printf 'RSS\t%s\t%s\n' "$id" "${rss:-0}"
+    done <<< "$loaded"
+    REMOTE
+    )
+    args=(--host "$ip")
+    [ "${NO_PROBE:-0}" = 1 ] && args+=(--no-probe)
+    [ "${JSON:-0}" = 1 ] && args+=(--json)
+    printf '%s\n' "$facts" | python3 scripts/ivy_models.py --registry "$reg" ps "${args[@]}"
 
 # Follow model logs (accepts registry aliases or unit names, including ds4).
 [group('AI Models')]

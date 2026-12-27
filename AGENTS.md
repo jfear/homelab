@@ -30,7 +30,8 @@ Butane/Ignition, Podman quadlets, and just. Start with `README.md` and
 - `just sync <host> [--dry-run]` — render quadlets to
   `~/.config/containers/systemd` and reload.
 - `just serve <host> <alias...>`, `just unserve ivy`, `just models-json ivy`
-  (`just pi-reload`), `just logs ivy <alias>`, `just status <host>`,
+  (`just pi-reload`), `just logs ivy <alias>`, `just model-ps [host]`
+  (loaded models + memory), `just status <host>`,
   `just wake/off <host>`.
 - `just unserve-model ivy <alias>` — stop one model or companion; `just serve`
   never stops companions.
