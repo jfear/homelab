@@ -173,6 +173,95 @@ else
     rm -f /tmp/pass-cli
 fi
 
+# --- markdown-oxide (pinned official release binary) -------------------------
+# PKM markdown language server (https://oxide.md) for the ~/Projects/pkm
+# vault. Not published on crates.io (distributed via git + GitHub release
+# binaries), and the release publishes no checksums, so the binary hash is
+# pinned here (same approach as cargo-binstall above) — a moved artifact fails
+# the install. Do NOT manage with `cargo install --git` (would drift to HEAD).
+MDOX_VERSION="0.25.12"
+case "$(uname -m)" in
+    x86_64)
+        mdox_target="x86_64-unknown-linux-gnu"
+        mdox_sha256="7d85204680efd2e5a2bb2d4bb139a71ac4c4df89ad87c4eb3d87783d1bc4f54e"
+        ;;
+    aarch64)
+        mdox_target="aarch64-unknown-linux-gnu"
+        mdox_sha256="bf3b9a7c9db54ccf3b0709f8b7cfb274dc95fcceb2350c0c18fae9750c54aed5"
+        ;;
+    *)
+        mdox_target=""
+        ;;
+esac
+mdox="$HOME/.local/bin/markdown-oxide"
+mdox_installed=""
+if [ -x "$mdox" ]; then
+    mdox_installed="$("$mdox" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+fi
+if [ "$mdox_installed" = "$MDOX_VERSION" ]; then
+    echo "skip: markdown-oxide $MDOX_VERSION already installed"
+elif [ -z "$mdox_target" ]; then
+    echo "warning: markdown-oxide $MDOX_VERSION — unsupported arch $(uname -m); install manually" >&2
+else
+    echo "installing: markdown-oxide $MDOX_VERSION ($mdox_target)"
+    mkdir -p "$HOME/.local/bin"
+    curl -fsSL -o /tmp/mdox.tar.gz \
+        "https://github.com/Feel-ix-343/markdown-oxide/releases/download/v${MDOX_VERSION}/markdown-oxide-v${MDOX_VERSION}-${mdox_target}.tar.gz"
+    tar -xzf /tmp/mdox.tar.gz -C /tmp
+    # the tarball carries <name>-<ver>-<target>/markdown-oxide
+    echo "${mdox_sha256}  /tmp/markdown-oxide-v${MDOX_VERSION}-${mdox_target}/markdown-oxide" | sha256sum -c -
+    install -m 0755 "/tmp/markdown-oxide-v${MDOX_VERSION}-${mdox_target}/markdown-oxide" "$mdox"
+    rm -rf /tmp/mdox.tar.gz "/tmp/markdown-oxide-v${MDOX_VERSION}-${mdox_target}"
+fi
+
+# --- gitleaks (pinned official release binary) --------------------------------
+# Secret scanner used by the pkm vault's pre-commit hook and `gitleaks git`
+# history audits. Go project — no crates.io path, so pinned release download
+# like pass-cli. Upstream publishes checksums.txt (tarball hashes); the
+# download is verified against BOTH the published file and the pin, and the
+# extracted binary against its pinned hash (Containerfile zellij pattern).
+GITLEAKS_VERSION="8.30.1"
+case "$(uname -m)" in
+    x86_64)
+        gitleaks_platform="linux_x64"
+        gitleaks_tar_sha256="551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        gitleaks_bin_sha256="88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509"
+        ;;
+    aarch64)
+        gitleaks_platform="linux_arm64"
+        gitleaks_tar_sha256="e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+        gitleaks_bin_sha256="00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b"
+        ;;
+    *)
+        gitleaks_platform=""
+        ;;
+esac
+gitleaks_bin="$HOME/.local/bin/gitleaks"
+gitleaks_installed=""
+if [ -x "$gitleaks_bin" ]; then
+    gitleaks_installed="$("$gitleaks_bin" version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
+fi
+if [ "$gitleaks_installed" = "$GITLEAKS_VERSION" ]; then
+    echo "skip: gitleaks $GITLEAKS_VERSION already installed"
+elif [ -z "$gitleaks_platform" ]; then
+    echo "warning: gitleaks $GITLEAKS_VERSION — unsupported arch $(uname -m); install manually" >&2
+else
+    echo "installing: gitleaks $GITLEAKS_VERSION ($gitleaks_platform)"
+    mkdir -p "$HOME/.local/bin"
+    curl -fsSL -o /tmp/gitleaks.tar.gz \
+        "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${gitleaks_platform}.tar.gz"
+    curl -fsSL -o /tmp/gitleaks-checksums.txt \
+        "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+    pub="$(awk -v f="gitleaks_${GITLEAKS_VERSION}_${gitleaks_platform}.tar.gz" '$2 == f {print $1}' /tmp/gitleaks-checksums.txt)"
+    [ "$pub" = "$gitleaks_tar_sha256" ] \
+        || { echo "published checksum mismatch for gitleaks $gitleaks_platform: got $pub want $gitleaks_tar_sha256" >&2; exit 1; }
+    echo "${gitleaks_tar_sha256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+    tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+    echo "${gitleaks_bin_sha256}  /tmp/gitleaks" | sha256sum -c -
+    install -m 0755 /tmp/gitleaks "$gitleaks_bin"
+    rm -f /tmp/gitleaks.tar.gz /tmp/gitleaks-checksums.txt /tmp/gitleaks
+fi
+
 # --- leftover pixi global envs (retirement is a separate manual step) ---------
 if [ -d "$HOME/.pixi/envs" ]; then
     echo "note: ~/.pixi global envs still exist; retiring them is a separate manual step (plan)"
